@@ -1,0 +1,72 @@
+/* On-screen keyboard — uses the app's colour tokens so it follows light/dark theme. */
+
+.osk {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 400;
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+  background: var(--surface-3, #edf1f6);
+  border-top: 1px solid var(--border-2, #cfd7e3);
+  box-shadow: 0 -8px 28px rgba(15, 23, 42, .18);
+  display: flex; flex-direction: column; gap: clamp(5px, .9vh, 8px);
+  user-select: none; -webkit-user-select: none; touch-action: manipulation;
+  max-width: 1100px; margin: 0 auto; border-radius: 16px 16px 0 0;
+}
+.osk[hidden] { display: none; }
+.osk.osk-num { max-width: 380px; }
+.osk-row { display: flex; gap: clamp(4px, .7vw, 8px); }
+.osk-gap { display: block; }
+
+.osk-key {
+  flex: 1 1 0; min-width: 0; height: clamp(44px, 6.4vh, 64px);
+  display: flex; align-items: center; justify-content: center;
+  padding: 0 2px; border: 1px solid var(--border-2, #cfd7e3); border-bottom-width: 2px;
+  border-radius: 10px; background: var(--surface, #fff); color: var(--text, #0f172a);
+  font-family: inherit; font-weight: 600; font-size: clamp(16px, 2.3vh, 21px); line-height: 1; cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.osk-key:active { transform: translateY(1px); background: var(--accent-soft, #e6eefc); border-color: var(--accent, #2460e4); }
+.osk-fn { background: var(--surface-2, #f6f8fb); font-size: clamp(13px, 1.9vh, 17px); color: var(--text-2, #475569); }
+.osk-accent { background: var(--accent-strong, #2460e4); border-color: var(--accent-strong, #2460e4); color: #fff; }
+.osk-accent:active { background: var(--accent-strong, #2460e4); filter: brightness(1.15); }
+.osk-on { background: var(--accent-soft, #e6eefc); color: var(--accent, #2460e4); border-color: var(--accent, #2460e4); }
+.osk-space { font-size: 13px; font-weight: 500; color: var(--text-3, #94a3b8); }
+.osk.osk-num .osk-key { height: clamp(50px, 7.5vh, 70px); font-size: clamp(20px, 3vh, 26px); }
+
+/* Leave room so page content can scroll above the keyboard. */
+html.osk-open body::after { content: ""; display: block; height: var(--osk-h, 0px); }
+html.osk-open .bottom-nav, html.osk-open .update-banner { visibility: hidden; }
+
+/* Floating button */
+.osk-fab {
+  position: fixed; z-index: 160; right: 16px;
+  bottom: calc(var(--nav-h, 64px) + env(safe-area-inset-bottom, 0px) + 14px);
+  width: 52px; height: 52px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border-2, #cfd7e3); background: var(--accent-strong, #2460e4); color: #fff;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, .28); cursor: pointer;
+}
+.osk-fab[hidden] { display: none; }
+.osk-fab:active { transform: scale(.95); }
+@media (min-width: 1024px) {
+  .osk-fab { bottom: 24px; right: 24px; }
+  body.has-update-banner .osk-fab { bottom: 96px; }
+}
+
+/* Button inside a field */
+.osk-host { position: relative; }
+.osk-inline {
+  position: absolute; top: 50%; right: 6px; transform: translateY(-50%);
+  width: 34px; height: 34px; padding: 0; border: 0; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; color: var(--text-3, #64748b); cursor: pointer;
+}
+.osk-inline:hover { background: var(--accent-soft, #e6eefc); color: var(--accent, #2460e4); }
+.osk-inline svg { width: 20px; height: 20px; }
+@media (pointer: coarse) { .osk-inline { width: 40px; height: 40px; } }
+
+@media (max-width: 480px) {
+  .osk { padding-left: 4px; padding-right: 4px; border-radius: 12px 12px 0 0; }
+  .osk-row { gap: 3px; }
+  .osk-key { border-radius: 8px; }
+}
+@media (prefers-reduced-motion: no-preference) { .osk:not([hidden]) { animation: osk-up .16s ease-out; } }
+@keyframes osk-up { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }

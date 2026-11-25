@@ -1,0 +1,563 @@
+"""
+Jaw Crusher Kiosk Launcher
+Kannan Blue Metals | Software powered by Nithil Innovation
+
+What it does (in order):
+  1. Shows a full-screen branded splash (instead of the Windows desktop).
+  2. Starts the Python backend in the background.
+  3. Waits until the backend answers, then opens the app full-screen (kiosk).
+  4. Keeps watching: if the backend or the screen closes/crashes, it restarts it.
+
+It is registered as the Windows shell, so there is no desktop, taskbar or Start menu
+for the kiosk user. Any OTHER user (e.g. Admin) just gets the normal desktop.
+
+Test safely on a normal desktop:   pythonw launcher.py --windowed
+Maintenance (stop kiosk, show desktop): run stop_kiosk.ps1 (creates maintenance.flag; it is cleared at the next start)
+"""
+import getpass
+import json
+import logging
+import logging.handlers
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent
+ROOT = BASE.parent
+WINDOWED = "--windowed" in sys.argv
+TEMP = "--temp" in sys.argv  # temporary fullscreen kiosk in the CURRENT session (any user)
+
+
+def _arg_float(prefix, default):
+    for a in sys.argv:
+        if a.startswith(prefix):
+            try:
+                return float(a[len(prefix):])
+            except ValueError:
+                pass
+    return default
+
+
+TEMP_MINUTES = _arg_float("--minutes=", 10.0)  # auto-stop for --temp
+IS_WIN = os.name == "nt"
+NO_WINDOW = 0x08000000 if IS_WIN else 0  # CREATE_NO_WINDOW
+
+with open(BASE / "config.json", encoding="utf-8") as f:
+    CFG = json.load(f)
+
+def _pick_log_dir():
+    """First writable folder wins, so logging never crashes the launcher for a limited user."""
+    for d in (CFG.get("log_dir"), ROOT / "logs", Path(os.environ.get("TEMP", ".")) / "JawCrusher"):
+        if not d:
+            continue
+        try:
+            d = Path(d)
+            d.mkdir(parents=True, exist_ok=True)
+            t = d / ".write_test"
+            t.write_text("ok")
+            t.unlink()
+            return d
+        except Exception:
+            continue
+    return Path(".")
+
+
+LOG_DIR = _pick_log_dir()
+_handler = logging.handlers.RotatingFileHandler(
+    LOG_DIR / "launcher.log", maxBytes=1_000_000, backupCount=5, encoding="utf-8"
+)
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
+    handlers=[_handler],
+)
+log = logging.getLogger("launcher")
+
+
+# --------------------------------------------------------------------------- helpers
+def startup_report():
+    """One block in launcher.log that shows what this user can and cannot do."""
+    log.info("==== launcher start: user=%s windowed=%s temp=%s ====", getpass.getuser(), WINDOWED, TEMP)
+    log.info("python=%s  root=%s  logs=%s", sys.executable, ROOT, LOG_DIR)
+    exe = (CFG.get("backend_cmd") or [""])[0]
+    log.info("backend exe exists=%s  cwd exists=%s", os.path.exists(exe), os.path.isdir(CFG.get("backend_cwd") or "."))
+    log.info("browser=%s", find_browser())
+    for name in ("browser_profile",):
+        d = ROOT / name
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            t = d / ".write_test"
+            t.write_text("ok")
+            t.unlink()
+            log.info("%s writable: yes", name)
+        except Exception as e:
+            log.error("%s NOT writable for this user: %s  (run fix_operator.ps1)", name, e)
+
+
+def clear_stale_flag():
+    """maintenance.flag only stops the kiosk that is running right now. A flag left over from
+    an earlier stop_kiosk.ps1 must NOT stop the next start (that is what showed the desktop at boot)."""
+    flag = ROOT / "maintenance.flag"
+    if flag.exists():
+        try:
+            flag.unlink()
+            log.warning("Removed old maintenance.flag left from a previous stop")
+        except Exception:
+            log.exception("Could not remove maintenance.flag")
+
+
+def open_desktop(reason):
+    """Fallback / maintenance: hand over to the normal Windows desktop."""
+    log.warning("Opening normal desktop: %s", reason)
+    if IS_WIN and not WINDOWED and not TEMP:
+        subprocess.Popen(["explorer.exe"])
+
+
+_lock_sock = None
+
+
+def single_instance():
+    """Only one launcher at a time (prevents double splash / double backend)."""
+    global _lock_sock
+    _lock_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        _lock_sock.bind(("127.0.0.1", int(CFG.get("lock_port", 47123))))
+        return True
+    except OSError:
+        return False
+
+
+def healthy(url):
+    """True if something answers HTTP at url (any status code counts as alive)."""
+    if not url:
+        return True
+    try:
+        urllib.request.urlopen(url, timeout=1.5).close()
+        return True
+    except urllib.error.HTTPError:
+        return True
+    except Exception:
+        return False
+
+
+class Proc:
+    """A child process with log file, start/stop and alive-check."""
+
+    def __init__(self, name, cmd, cwd=None, env=None):
+        self.name, self.cmd, self.cwd, self.env = name, cmd, cwd, env
+        self.p = None
+        self.last_start = 0.0
+
+    def start(self):
+        self.last_start = time.time()
+        try:
+            lp = LOG_DIR / f"{self.name}.log"
+            try:  # keep logs small on a PC that runs for months
+                if lp.exists() and lp.stat().st_size > 5_000_000:
+                    lp.replace(LOG_DIR / f"{self.name}.log.1")
+            except Exception:
+                pass
+            out = open(lp, "ab")
+            self.p = subprocess.Popen(
+                self.cmd,
+                cwd=self.cwd or None,
+                env=self.env,
+                stdout=out,
+                stderr=out,
+                stdin=subprocess.DEVNULL,
+                creationflags=NO_WINDOW,
+            )
+            log.info("%s started (pid %s)", self.name, self.p.pid)
+        except Exception:
+            self.p = None
+            log.exception("%s failed to start: %s", self.name, self.cmd)
+
+    def alive(self):
+        return self.p is not None and self.p.poll() is None
+
+    def stop(self):
+        if self.alive():
+            pid = self.p.pid
+            if IS_WIN:
+                # venv python.exe is only a stub that starts the real python as a CHILD.
+                # terminate() would kill the stub and leave the real backend running (port 8000
+                # and camera stay busy). Kill the whole process tree instead.
+                try:
+                    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                                   capture_output=True, creationflags=NO_WINDOW, timeout=15)
+                except Exception:
+                    log.exception("taskkill failed for %s", self.name)
+            else:
+                self.p.terminate()
+            try:
+                self.p.wait(5)
+            except Exception:
+                self.p.kill()
+            log.info("%s stopped", self.name)
+
+
+def backend_env():
+    """Environment for the backend process.
+    - Remove __PYVENV_LAUNCHER__: set by the venv pythonw.exe that runs this launcher; if a child
+      inherits it, the child Python can misdetect its own paths (torch DLL load errors, WinError 126).
+    - Force UTF-8: output goes to a log file, not a console, so Windows would otherwise use a legacy
+      code page and crash on characters like arrows/checkmarks in log messages.
+    - Put torch's DLL folder on PATH as an extra safety net.
+    """
+    env = os.environ.copy()
+    env.pop("__PYVENV_LAUNCHER__", None)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUNBUFFERED"] = "1"
+    try:
+        exe = Path(CFG["backend_cmd"][0])
+        torch_lib = exe.parent.parent / "Lib" / "site-packages" / "torch" / "lib"
+        if torch_lib.is_dir():
+            env["PATH"] = str(torch_lib) + os.pathsep + env.get("PATH", "")
+    except Exception:
+        pass
+    return env
+
+
+def find_browser():
+    for c in CFG.get("browser_candidates", []):
+        if os.path.exists(c):
+            return c
+    return shutil.which("msedge") or shutil.which("chrome")
+
+
+# --------------------------------------------------------------------------- kiosk logic
+class Kiosk:
+    def __init__(self):
+        self.web = CFG.get("mode", "web") == "web"
+        self.delay = float(CFG.get("restart_delay_seconds", 5))
+        self.backend = Proc("backend", CFG["backend_cmd"], CFG.get("backend_cwd"), env=backend_env())
+        self.browser = None
+        self.browser_up_since = None
+        self.opened_unhealthy = False
+        self.t0 = time.time()
+        # If something already answers on the health URL (an old backend left running), do not
+        # start a second one - it could never bind the port and would restart in a loop.
+        self.external = bool(CFG.get("health_url")) and healthy(CFG.get("health_url"))
+        if self.external:
+            log.warning("A backend already answers on %s - using it instead of starting another", CFG.get("health_url"))
+        else:
+            self.backend.start()
+
+    def _browser_cmd(self):
+        exe = find_browser()
+        if not exe:
+            log.error("No Edge/Chrome found - cannot open the app screen")
+            return None
+        return [
+            exe,
+            "--kiosk", CFG["app_url"],
+            "--edge-kiosk-type=fullscreen",
+            f"--user-data-dir={ROOT / 'browser_profile'}",
+            "--no-first-run",
+            "--noerrdialogs",
+            "--disable-infobars",
+            "--disable-session-crashed-bubble",
+            "--hide-crash-restore-bubble",
+            "--disable-pinch",
+            "--overscroll-history-navigation=0",
+            "--disable-features=Translate",
+        ]
+
+    def supervise(self):
+        """One watchdog pass. Returns 'maintenance' if the maintenance flag is present."""
+        if (ROOT / "maintenance.flag").exists():
+            self.shutdown()
+            return "maintenance"
+        if TEMP and time.time() - self.t0 > TEMP_MINUTES * 60:
+            log.info("Temporary kiosk time (%s min) is over - stopping", TEMP_MINUTES)
+            self.shutdown()
+            return "maintenance"
+
+        if not self.backend.alive() and time.time() - self.backend.last_start >= self.delay:
+            if self.external and healthy(CFG.get("health_url")):
+                pass  # the already-running backend is fine
+            else:
+                self.external = False
+                log.warning("Backend not running - restarting")
+                self.backend.start()
+
+        if self.web:
+            alive = self.browser is not None and self.browser.alive()
+            if not alive:
+                self.browser_up_since = None
+                due = self.browser is None or time.time() - self.browser.last_start >= self.delay
+                if due:
+                    ok = healthy(CFG.get("health_url"))
+                    # Do not wait forever: open the screen anyway after N seconds,
+                    # even if the backend has errors / is slow.
+                    force = time.time() - self.t0 >= float(CFG.get("start_anyway_after_seconds", 45))
+                    if ok or force:
+                        cmd = self._browser_cmd()
+                        if cmd:
+                            if self.browser is None:
+                                self.browser = Proc("browser", cmd)
+                            self.browser.start()
+                            self.browser_up_since = time.time()
+                            self.opened_unhealthy = not ok
+                            if not ok:
+                                log.warning("Opening screen although backend is not answering yet")
+            else:
+                if self.browser_up_since is None:
+                    self.browser_up_since = time.time()
+                # Screen was opened before the backend was ready: reload it once the backend answers.
+                if self.opened_unhealthy and healthy(CFG.get("health_url")):
+                    log.info("Backend is ready now - reopening the screen")
+                    self.opened_unhealthy = False
+                    self.browser.stop()
+        return None
+
+    def ui_ready(self):
+        if self.web:
+            return (
+                self.browser is not None
+                and self.browser.alive()
+                and self.browser_up_since is not None
+                and time.time() - self.browser_up_since >= 3
+            )
+        return self.backend.alive() and healthy(CFG.get("health_url"))
+
+    def shutdown(self):
+        if self.browser:
+            self.browser.stop()
+        self.backend.stop()
+
+
+# --------------------------------------------------------------------------- splash screen
+class Splash:
+    """Full-screen splash. Uses the designed background image if present
+    (assets/splash_bg.png) and draws only the live parts (progress bar + status text)
+    on top. Falls back to a simple text layout if the image/Pillow is missing."""
+
+    # Light theme (both company logos are dark-on-white)
+    BG, FG, ACCENT, MUTED, SUB, TRACK = "#ffffff", "#1c1c1c", "#f5b400", "#7a7a7a", "#555555", "#eeeeee"
+    # Where the bar/status sit inside splash_bg.png (pixels of the 1672x941 design)
+    IMG_REF = {"bar_cx": 835, "bar_cy": 508, "bar_w": 690, "bar_h": 14, "status_y": 595}
+
+    def __init__(self):
+        import tkinter as tk
+
+        self.tk = tk
+        self.root = r = tk.Tk()
+        r.title("Jaw Crusher")
+        r.configure(bg=self.BG)
+        if WINDOWED:
+            r.geometry("1100x680")
+            self.sw, self.sh = 1100, 680
+        else:
+            r.attributes("-fullscreen", True)
+            r.attributes("-topmost", True)
+            r.config(cursor="none")
+            self.sw, self.sh = r.winfo_screenwidth(), r.winfo_screenheight()
+        r.protocol("WM_DELETE_WINDOW", lambda: None)  # cannot be closed by the operator
+        self._imgs = []
+        self.mode = "text"
+
+        rel = CFG.get("splash_image")
+        if rel and (BASE / rel).exists():
+            try:
+                self._build_image_mode(BASE / rel)
+                self.mode = "image"
+            except Exception:
+                log.exception("Splash image failed - using text layout")
+                for w in r.winfo_children():
+                    w.destroy()
+        if self.mode == "text":
+            self._build_text_mode()
+        self._animate()
+
+    # ---- image layout
+    def _build_image_mode(self, path):
+        from PIL import Image, ImageTk  # Pillow is installed in the venv by setup_kiosk.ps1
+
+        tk = self.tk
+        im = Image.open(path).convert("RGB")
+        iw, ih = im.size
+        scale = min(self.sw / iw, self.sh / ih)
+        nw, nh = int(iw * scale), int(ih * scale)
+        im = im.resize((nw, nh), Image.LANCZOS)
+        ox, oy = (self.sw - nw) // 2, (self.sh - nh) // 2
+        edge = "#%02x%02x%02x" % Image.open(path).convert("RGB").getpixel((5, 5))  # letterbox colour
+
+        self.canvas = c = tk.Canvas(self.root, width=self.sw, height=self.sh,
+                                    bg=edge, highlightthickness=0, bd=0)
+        c.pack(fill="both", expand=True)
+        photo = ImageTk.PhotoImage(im)
+        self._imgs.append(photo)
+        c.create_image(ox, oy, image=photo, anchor="nw")
+
+        ref = self.IMG_REF
+        cx, cy = ox + ref["bar_cx"] * scale, oy + ref["bar_cy"] * scale
+        half, bh = ref["bar_w"] * scale / 2, ref["bar_h"] * scale / 2
+        self._tl, self._tr = cx - half, cx + half
+        self._cw = (self._tr - self._tl) * 0.35
+        c.create_rectangle(self._tl, cy - bh, self._tr, cy + bh, fill="#e2e2e2", width=0)
+        self._chunk = c.create_rectangle(self._tl, cy - bh, self._tl + self._cw, cy + bh,
+                                         fill="#f5a800", width=0)
+        self._cy, self._bh = cy, bh
+        self._x, self._dir = 0.0, max(3.0, (self._tr - self._tl) / 110)
+        self._status_id = c.create_text(cx, oy + ref["status_y"] * scale, text="Starting system...",
+                                        fill="#333333", font=("Segoe UI", -max(14, int(26 * scale))))
+
+    # ---- text-only fallback layout
+    def _build_text_mode(self):
+        tk, r = self.tk, self.root
+        center = tk.Frame(r, bg=self.BG)
+        center.place(relx=0.5, rely=0.42, anchor="center")
+        self._logo(center, CFG.get("logo_company"), 190)
+        tk.Label(center, text=CFG.get("welcome_line", ""), font=("Segoe UI", 44, "bold"),
+                 fg=self.FG, bg=self.BG).pack(pady=(24, 6))
+        tk.Label(center, text=CFG.get("subtitle", ""), font=("Segoe UI", 20),
+                 fg=self.SUB, bg=self.BG).pack()
+
+        self.bar = tk.Canvas(center, width=520, height=6, bg=self.TRACK, highlightthickness=0)
+        self.bar.pack(pady=(36, 10))
+        self._chunk = self.bar.create_rectangle(0, 0, 120, 6, fill=self.ACCENT, width=0)
+        self._x, self._dir = 0, 8
+        self.status = tk.Label(center, text="Starting...", font=("Segoe UI", 13),
+                               fg=self.MUTED, bg=self.BG)
+        self.status.pack()
+
+        bottom = tk.Frame(r, bg=self.BG)
+        bottom.place(relx=0.5, rely=0.96, anchor="s")
+        tk.Label(bottom, text=CFG.get("powered_line", ""), font=("Segoe UI", 14),
+                 fg=self.MUTED, bg=self.BG).pack()
+        self._logo(bottom, CFG.get("logo_vendor"), 80)
+
+    def _logo(self, parent, rel, max_h):
+        if not rel:
+            return
+        path = BASE / rel
+        if not path.exists():
+            log.warning("Logo not found: %s (showing text only)", path)
+            return
+        try:
+            try:
+                from PIL import Image, ImageTk  # optional, gives smooth resize
+                im = Image.open(path).convert("RGBA")
+                if im.height > max_h:
+                    im = im.resize((int(im.width * max_h / im.height), max_h), Image.LANCZOS)
+                photo = ImageTk.PhotoImage(im)
+            except ImportError:
+                photo = self.tk.PhotoImage(file=str(path))  # PNG only, no resize
+            self._imgs.append(photo)  # keep a reference or it disappears
+            self.tk.Label(parent, image=photo, bg=self.BG).pack(pady=(0, 4))
+        except Exception:
+            log.exception("Could not load logo %s", path)
+
+    # ---- animation / status
+    def _animate(self):
+        if self.mode == "image":
+            span = (self._tr - self._tl) - self._cw
+            self._x += self._dir
+            if self._x <= 0 or self._x >= span:
+                self._dir = -self._dir
+                self._x = min(max(self._x, 0), span)
+            x = self._tl + self._x
+            self.canvas.coords(self._chunk, x, self._cy - self._bh, x + self._cw, self._cy + self._bh)
+        else:
+            self._x += self._dir
+            if self._x <= 0 or self._x >= 400:
+                self._dir = -self._dir
+            self.bar.coords(self._chunk, self._x, 0, self._x + 120, 6)
+        self.root.after(20, self._animate)
+
+    def set_status(self, text):
+        if self.mode == "image":
+            self.canvas.itemconfig(self._status_id, text=text)
+        else:
+            self.status.config(text=text)
+
+    def close(self):
+        self.root.destroy()
+
+
+# --------------------------------------------------------------------------- main
+def run():
+    if not single_instance():
+        return
+
+    kiosk_user = (CFG.get("kiosk_user") or "").lower()
+    if IS_WIN and not WINDOWED and not TEMP and kiosk_user and getpass.getuser().lower() != kiosk_user:
+        open_desktop(f"user '{getpass.getuser()}' is not the kiosk user")
+        return
+
+    startup_report()
+    clear_stale_flag()
+    if TEMP:
+        log.info("TEMPORARY kiosk session for %s minutes", TEMP_MINUTES)
+    kiosk = Kiosk()
+    min_s = float(CFG.get("min_splash_seconds", 6))
+    slow_s = float(CFG.get("slow_start_seconds", 90))
+    result = {"maintenance": False}
+
+    try:
+        splash = Splash()
+    except Exception:
+        log.exception("Splash could not start - continuing without it")
+        splash = None
+
+    if splash is None:
+        while True:
+            if kiosk.supervise() == "maintenance":
+                open_desktop("maintenance flag found")
+                return
+            if time.time() - kiosk.t0 >= min_s and kiosk.ui_ready():
+                break
+            time.sleep(1)
+        log.info("Kiosk running (no splash)")
+        while True:
+            if kiosk.supervise() == "maintenance":
+                open_desktop("maintenance flag found")
+                return
+            time.sleep(2)
+
+    def tick():
+        if kiosk.supervise() == "maintenance":
+            result["maintenance"] = True
+            splash.close()
+            return
+        elapsed = time.time() - kiosk.t0
+        if elapsed > slow_s:
+            splash.set_status("Taking longer than usual... please wait")
+        elif elapsed > 3:
+            splash.set_status("Loading AI model and connecting to camera...")
+        else:
+            splash.set_status("Starting system...")
+        if elapsed >= min_s and kiosk.ui_ready():
+            splash.close()
+            return
+        splash.root.after(1000, tick)
+
+    splash.root.after(500, tick)
+    splash.root.mainloop()
+
+    # Splash is gone. From here on we only watch and restart.
+    if result["maintenance"]:
+        open_desktop("maintenance flag found")
+        return
+    log.info("Kiosk running")
+    while True:
+        if kiosk.supervise() == "maintenance":
+            open_desktop("maintenance flag found")
+            return
+        time.sleep(2)
+
+
+if __name__ == "__main__":
+    try:
+        run()
+    except Exception:
+        log.exception("Launcher crashed")
+        open_desktop("launcher crashed")  # never leave the PC on a black screen
