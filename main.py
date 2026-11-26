@@ -1821,6 +1821,35 @@ def _send_report_mail(path: str, fname: str, to: str, subject: str, body: str) -
             s.send_message(msg)
 
 
+def _internet_status() -> dict:
+    import socket
+    host = os.environ.get("SMTP_HOST", "").strip()
+    port = int(os.environ.get("SMTP_PORT", "587") or 587)
+    configured = bool(host and os.environ.get("SMTP_USER", "").strip() and os.environ.get("SMTP_PASSWORD", ""))
+    smtp_ok = online = False
+    if host:
+        try:
+            socket.create_connection((host, port), timeout=3).close()
+            smtp_ok = online = True
+        except OSError:
+            pass
+    if not online:
+        for h, p in (("1.1.1.1", 443), ("8.8.8.8", 53)):
+            try:
+                socket.create_connection((h, p), timeout=3).close()
+                online = True
+                break
+            except OSError:
+                continue
+    return {"ok": True, "online": online, "smtp": smtp_ok, "configured": configured, "host": host}
+
+
+@app.get("/api/v1/internet")
+async def internet_status():
+    """Is the PC online, and can it reach the mail server?"""
+    return JSONResponse(await asyncio.to_thread(_internet_status))
+
+
 @app.post("/api/v1/files/{name}/email")
 async def files_email(name: str, request: Request):
     """E-mail one saved report as an attachment. Body: {to, subject?, message?}"""
@@ -1835,6 +1864,11 @@ async def files_email(name: str, request: Request):
             return JSONResponse({"ok": False, "error": "File not found"}, status_code=404)
         subject = str((data or {}).get("subject") or f"Crusher report - {fname}").replace("\r", " ").replace("\n", " ")[:200]
         body = str((data or {}).get("message") or "Please find the attached crusher report.\n\nKannan Blue Metals - Jaw Crusher Monitor")[:5000]
+        net = await asyncio.to_thread(_internet_status)
+        if not net["online"]:
+            return JSONResponse({"ok": False, "error": "No internet connection. Connect the PC to the internet and try again."}, status_code=503)
+        if net["configured"] and not net["smtp"]:
+            return JSONResponse({"ok": False, "error": f"Internet is on but the mail server ({net['host']}) cannot be reached."}, status_code=503)
         await asyncio.to_thread(_send_report_mail, path, fname, to, subject, body)
         log.info("Report %s e-mailed to %s", fname, to)
         return JSONResponse({"ok": True})

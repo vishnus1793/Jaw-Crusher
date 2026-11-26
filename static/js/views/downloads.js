@@ -27,36 +27,90 @@ async function api(path, opts) {
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAIL_CSS = `<style>
+.ml{display:flex;flex-direction:column;gap:14px}
+.ml-file{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:var(--surface-2,rgba(127,127,140,.1));border:1px solid var(--border,rgba(127,127,140,.25))}
+.ml-file .ft{flex:none;width:42px;height:42px;border-radius:11px;display:grid;place-items:center;font-weight:800;font-size:12px;color:#fff;letter-spacing:.04em}
+.ml-file .ft.pdf{background:#e5483e}.ml-file .ft.xlsx,.ml-file .ft.csv{background:#1f9d57}
+.ml-file b{display:block;font-size:14.5px;word-break:break-all}.ml-file span{font-size:12.5px;opacity:.7}
+.ml-net{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;font-size:14px;font-weight:600}
+.ml-net i{width:10px;height:10px;border-radius:50%;flex:none;background:currentColor}
+.ml-net.chk{background:rgba(127,127,140,.14);color:inherit}.ml-net.chk i{animation:mlp 1s infinite alternate}
+.ml-net.on{background:rgba(31,157,87,.14);color:#1f9d57}.ml-net.off{background:rgba(229,72,62,.13);color:#e5483e}
+.ml-net button{margin-left:auto;border:0;background:none;color:inherit;font:inherit;text-decoration:underline;cursor:pointer;padding:4px 6px}
+@keyframes mlp{from{opacity:.25}to{opacity:1}}
+.ml label{display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:600;opacity:.95}
+.ml-in{display:flex;align-items:center;gap:10px;padding:0 14px;min-height:50px;border-radius:12px;border:1.5px solid var(--border,rgba(127,127,140,.35));background:var(--surface,transparent)}
+.ml-in:focus-within{border-color:var(--primary,#ff9a1f);box-shadow:0 0 0 3px rgba(255,154,31,.18)}
+.ml-in svg{flex:none;opacity:.6}.ml-in input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:inherit;font:inherit;font-size:16px;padding:12px 0}
+.ml-chips{display:flex;gap:8px;flex-wrap:wrap}.ml-chips button{border:1px solid var(--border,rgba(127,127,140,.35));background:transparent;color:inherit;border-radius:99px;padding:7px 14px;font:inherit;font-size:13px;cursor:pointer}
+.ml-err{min-height:18px;font-size:13px;color:#e5483e;font-weight:600}
+.ml-done{display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px 0;text-align:center}
+.ml-done .ck{width:64px;height:64px;border-radius:50%;background:rgba(31,157,87,.15);color:#1f9d57;display:grid;place-items:center}
+</style>`;
+const getRecent = () => { try { return JSON.parse(localStorage.getItem('cm.mailRecent') || '[]'); } catch { return []; } };
+const addRecent = (a) => { try { localStorage.setItem('cm.mailRecent', JSON.stringify([a, ...getRecent().filter((x) => x !== a)].slice(0, 4))); } catch { /* ignore */ } };
 
-/** Ask for the recipient and e-mail the saved report as an attachment. */
+/** Ask for the recipient and e-mail the saved report as an attachment (checks the internet first). */
 function emailDialog(f) {
+  const recent = [...new Set([settings.get('mailTo'), ...getRecent()].filter(Boolean))].slice(0, 4);
   modal({
     title: 'Email report',
-    body: `<form data-mailform novalidate class="stack-y">
-        <p class="subtle" style="margin:0;word-break:break-all">${esc(f.name)} · ${fmtSize(f.size)}</p>
-        <label class="field"><span class="label">To</span><input type="email" name="to" autocomplete="off" placeholder="name@example.com" value="${esc(settings.get('mailTo') || '')}"></label>
-        <label class="field"><span class="label">Message (optional)</span><input type="text" name="message" autocomplete="off" placeholder="Please find the attached crusher report."></label>
-        <div class="form-note" data-err role="alert" style="color:var(--red,#e5342b)"></div>
+    body: `${MAIL_CSS}<form data-mailform novalidate class="ml">
+        <div class="ml-file"><span class="ft ${f.type}" style="color:#fff;opacity:1">${f.type === 'xlsx' ? 'XLS' : f.type.toUpperCase()}</span><div><b>${esc(f.name)}</b><span>${fmtSize(f.size)} · attached to the email</span></div></div>
+        <div class="ml-net chk" data-net><i></i><span data-net-text>Checking internet connection…</span></div>
+        <label>Send to
+          <span class="ml-in">${icon('mail', { size: 18 })}<input type="email" name="to" inputmode="email" autocomplete="off" placeholder="name@example.com" value="${esc(settings.get('mailTo') || '')}"></span>
+        </label>
+        ${recent.length ? `<div class="ml-chips" data-chips>${recent.map((r) => `<button type="button" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>` : ''}
+        <label>Message <span style="font-weight:400;opacity:.65">(optional)</span>
+          <span class="ml-in"><input type="text" name="message" autocomplete="off" placeholder="Please find the attached crusher report."></span>
+        </label>
+        <div class="ml-err" data-err role="alert"></div>
       </form>`,
-    footer: '<button type="button" class="btn btn-ghost" data-close>Cancel</button><button type="button" class="btn btn-primary" data-send>Send email</button>',
+    footer: '<button type="button" class="btn btn-ghost" data-close>Cancel</button><button type="button" class="btn btn-primary" data-send disabled>Send email</button>',
     onMount(el, close) {
       const form = el.querySelector('[data-mailform]');
       const err = el.querySelector('[data-err]');
       const btn = el.querySelector('[data-send]');
+      const net = el.querySelector('[data-net]');
+      const netText = el.querySelector('[data-net-text]');
+      let online = false;
+      const setNet = (cls, text, retry) => {
+        net.className = `ml-net ${cls}`;
+        netText.textContent = text;
+        net.querySelector('button')?.remove();
+        if (retry) { const r = document.createElement('button'); r.type = 'button'; r.textContent = 'Check again'; r.addEventListener('click', check); net.appendChild(r); }
+      };
+      const check = async () => {
+        setNet('chk', 'Checking internet connection…');
+        btn.disabled = true; online = false;
+        try {
+          const d = await api('/api/v1/internet');
+          if (!d.online) setNet('off', 'No internet connection — connect the PC and try again', true);
+          else if (!d.configured) setNet('off', 'Internet is on, but email is not set up on this PC (.env)', true);
+          else if (!d.smtp) setNet('off', `Internet is on, but the mail server (${d.host}) is not reachable`, true);
+          else { online = true; setNet('on', 'Internet connected — ready to send'); btn.disabled = false; }
+        } catch { setNet('off', 'Cannot reach the crusher backend', true); }
+      };
+      check();
+      el.querySelector('[data-chips]')?.addEventListener('click', (e) => { const c = e.target.closest('[data-r]'); if (c) { form.to.value = c.dataset.r; err.textContent = ''; } });
       el.querySelector('[data-close]')?.addEventListener('click', () => close?.());
       const send = async () => {
         const to = form.to.value.trim();
         if (!EMAIL_RE.test(to)) { err.textContent = 'Enter a valid e-mail address'; return; }
+        if (!online) { err.textContent = 'No internet connection — press "Check again"'; return; }
         err.textContent = ''; btn.disabled = true; btn.textContent = 'Sending…';
         try {
           await api(`/api/v1/files/${encodeURIComponent(f.name)}/email`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ to, message: form.message.value.trim() || undefined }),
           });
-          settings.update({ mailTo: to });
+          settings.update({ mailTo: to }); addRecent(to);
+          form.outerHTML = `<div class="ml-done"><div class="ck">${icon('check', { size: 34 })}</div><b style="font-size:18px">Email sent</b><span style="opacity:.75;word-break:break-all">${esc(f.name)}<br>sent to ${esc(to)}</span></div>`;
+          btn.remove(); el.querySelector('[data-close].btn')?.replaceChildren('Close');
           toast(`Report sent to ${to}`, 'success');
-          close?.();
-        } catch (e) { err.textContent = e.message; btn.disabled = false; btn.textContent = 'Send email'; }
+        } catch (e) { err.textContent = e.message; btn.disabled = false; btn.textContent = 'Send email'; check(); }
       };
       btn.addEventListener('click', send);
       form.addEventListener('submit', (e) => { e.preventDefault(); send(); });
