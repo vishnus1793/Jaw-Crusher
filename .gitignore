@@ -12,6 +12,7 @@
 secrets/
 credentials/
 browser_profile/
+reports/
 # ==========================================
 # 2. PYTHON ENVIRONMENT
 # ==========================================
