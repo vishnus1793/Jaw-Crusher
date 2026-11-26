@@ -5,6 +5,7 @@ Crusher Monitor — Kannan Blue Metals
 
 import json
 import logging
+import subprocess
 import logging.handlers
 import asyncio
 import math
@@ -67,6 +68,7 @@ log = logging.getLogger(__name__)
 
 # ── Background DB save tasks ──────────────────────────────────
 _last_vfd_save   = 0.0
+_manual = {"on": False, "rpm": 0}   # operator manual override (only while AI says EMPTY)
 _last_oee_save   = 0.0
 _last_alert_ids  = set()
 
@@ -169,8 +171,16 @@ async def _vfd_background_task():
                     cam_state.get("cam_status") == "live"
                     and cam_state.get("inference_status") == "running"
                 ):
-                    rpm = crusher_logic.get_state().get("target_vfd_rpm", 0)
-                    await vfd_controller.set_speed(rpm)
+                    cs_now = crusher_logic.get_state()
+                    if _manual["on"] and cs_now.get("jaw_label") != "jaw empty":
+                        # Manual is allowed only while EMPTY: feeder filled -> back to AUTO
+                        _manual["on"] = False
+                        vfd_controller._last_rpm = -1
+                        log.info("Manual override cancelled: jaw no longer empty -> AUTO")
+                    if _manual["on"]:
+                        await vfd_controller.set_speed(_manual["rpm"])
+                    else:
+                        await vfd_controller.set_speed(cs_now.get("target_vfd_rpm", 0))
                 # If inference is unavailable, preserve the drive's last speed.
 
                 now = _time.time()
@@ -560,6 +570,8 @@ async def camera_ws(websocket: WebSocket):
 
                 # Video uses WebRTC; send telemetry only over WebSocket.
                 state.pop("frame", None)
+                state["vfd_manual"] = _manual["on"]
+                state["vfd_manual_rpm"] = _manual["rpm"]
                 await websocket.send_json(state)
 
                 last_sent = now
@@ -879,6 +891,62 @@ async def reset_shift():
     return JSONResponse({"ok": True, "message": "Shift reset and report saved"})
 
 
+_POWER_DELAY_S = 8
+
+
+def _is_local_request(request: Request) -> bool:
+    ip = request.client.host if request.client else ""
+    return ip in ("127.0.0.1", "::1", "localhost") or os.environ.get("ALLOW_REMOTE_POWER", "0") == "1"
+
+
+@app.post("/api/system/power")
+async def system_power(request: Request):
+    """Restart / power off THIS PC (kiosk power buttons).
+    Only accepted from the PC itself (set ALLOW_REMOTE_POWER=1 in .env to allow other devices).
+    Starts an 8 second countdown so the screen can show 'Cancel'."""
+    if not _is_local_request(request):
+        return JSONResponse({"ok": False, "error": "Power control works only on the kiosk PC itself"}, status_code=403)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    action = body.get("action") if isinstance(body, dict) else None
+    if action not in ("shutdown", "restart"):
+        return JSONResponse({"ok": False, "error": "action must be 'shutdown' or 'restart'"}, status_code=400)
+    if os.name != "nt":
+        return JSONResponse({"ok": False, "error": "Power control is implemented for Windows only"}, status_code=501)
+    label = "Power off" if action == "shutdown" else "Restart"
+    await save_audit_record(
+        username="kiosk", role="Operator",
+        ip=request.client.host if request.client else "unknown",
+        action="POWER_OFF" if action == "shutdown" else "RESTART",
+        details=f"{label} requested from the dashboard", verified=True,
+    )
+    log.warning("%s requested from the dashboard - starting in %s s", label, _POWER_DELAY_S)
+    try:
+        subprocess.Popen(
+            ["shutdown", "/s" if action == "shutdown" else "/r", "/f", "/t", str(_POWER_DELAY_S),
+             "/c", f"Crusher Monitor: {label.lower()}"],
+            creationflags=0x08000000,
+        )
+    except Exception as e:
+        log.exception("shutdown command failed")
+        return JSONResponse({"ok": False, "error": f"Could not run shutdown: {e}"}, status_code=500)
+    return JSONResponse({"ok": True, "action": action, "delay_seconds": _POWER_DELAY_S})
+
+
+@app.post("/api/system/power/cancel")
+async def system_power_cancel(request: Request):
+    """Cancel a pending restart / power off (during the countdown)."""
+    if not _is_local_request(request):
+        return JSONResponse({"ok": False, "error": "Power control works only on the kiosk PC itself"}, status_code=403)
+    if os.name != "nt":
+        return JSONResponse({"ok": False, "error": "Windows only"}, status_code=501)
+    r = subprocess.run(["shutdown", "/a"], capture_output=True, creationflags=0x08000000)
+    log.warning("Power request cancelled (exit %s)", r.returncode)
+    return JSONResponse({"ok": r.returncode == 0, "error": "" if r.returncode == 0 else "Nothing to cancel"})
+
+
 @app.post("/api/camera/restart")
 async def restart_camera():
     log.info("Manual camera restart requested via API.")
@@ -952,11 +1020,11 @@ async def pwa_live():
             "detecting"  : cam.get("cam_status") == "live",
         },
         "vfd"       : {
-            "requestedMode": "AUTO",
-            "mode"         : "AUTO",
-            "manualHz"     : target_hz,
-            "commandHz"    : target_hz,
-            "outputHz"     : actual_hz if actual_hz > 0 else target_hz,
+            "requestedMode": "MANUAL" if _manual["on"] else "AUTO",
+            "mode"         : "MANUAL" if _manual["on"] else "AUTO",
+            "manualHz"     : round(_manual["rpm"] * 50 / 1500, 1) if _manual["rpm"] else target_hz,
+            "commandHz"    : round(_manual["rpm"] * 50 / 1500, 1) if _manual["on"] else target_hz,
+            "outputHz"     : actual_hz if actual_hz > 0 else (round(_manual["rpm"] * 50 / 1500, 1) if _manual["on"] else target_hz),
             "autoHz"       : target_hz,
             "manualAllowed": ai_state == "EMPTY",
             "atMax"        : target_rpm >= 1290,
@@ -1123,6 +1191,32 @@ async def pwa_analytics(
     avg_hz  = round((summary.get("avg_vfd_hz", 0) or 0) * 50 / 1500, 1)
     peak_hz = round((summary.get("peak_vfd_hz", 0) or 0) * 50 / 1500, 1)
 
+    # ── Estimated figures when no scale / full state telemetry is available ──────
+    # Production is derived from machine data: rated capacity x time-weighted VFD speed.
+    observed = summary.get("observed_secs", 0) or 0
+    tonnage_actual = summary.get("tonnage_actual")
+    prod_estimated = False
+    avail_estimated = avail is None
+    perf_estimated = perf is None
+    ref_hz = 0.0
+    try:
+        ref_hz = float((_settings_read() or {}).get("freqEmpty") or 0) or float(os.environ.get("MAX_FREQ_HZ", "50"))
+    except Exception:
+        ref_hz = float(os.environ.get("MAX_FREQ_HZ", "50"))
+    ideal_tph = summary.get("ideal_crusher_tph") or float(os.environ.get("IDEAL_TPH", "0") or 0)
+    if avail is None and observed > 0:
+        avail = round(min(100.0, run / observed * 100.0), 1)
+    if tonnage_actual is None and ideal_tph and ref_hz and observed > 0:
+        tonnage_actual = round(ideal_tph * (observed / 3600.0) * min(1.0, avg_hz / ref_hz), 1)
+        prod_estimated = True
+        production_available = True
+    if perf is None and ideal_tph and ref_hz and run > 0 and observed > 0:
+        perf = round(min(100.0, (avg_hz * observed) / (ref_hz * run) * 100.0), 1)
+    elif perf is None and ref_hz and run > 0 and observed > 0:
+        perf = round(min(100.0, (avg_hz * observed) / (ref_hz * run) * 100.0), 1)
+    runtime_ok = bool(summary.get("runtime_data_available")) or observed > 0
+    downtime_est = max(0, observed - run) if observed > 0 else None
+
     trend = []
     for row in reversed(vfd_data):
         ts_str = row.get("timestamp", "")
@@ -1144,14 +1238,14 @@ async def pwa_analytics(
             "generatedAt": summary.get("calculated_at"),
         },
         "source"        : "api",
-        "runtimeSec"    : run if summary.get("runtime_data_available") else None,
+        "runtimeSec"    : run if runtime_ok else None,
         "observedRuntimeSec": run,
         "elapsedSec"    : summary.get("planned_production_secs", 0),
         "downtimeSec"   : max(
             0, (summary.get("planned_production_secs", 0) or 0) - run
         ) if state_complete else (
             stuck + no_feed + idle
-            if summary.get("runtime_data_available") else None
+            if summary.get("runtime_data_available") else downtime_est
         ),
         "plannedProductionSec": summary.get("planned_production_secs", 0),
         "observedStateSec": summary.get("observed_secs", 0),
@@ -1164,17 +1258,18 @@ async def pwa_analytics(
         "idleSec"       : idle,
         "feederRuntimeSec": run if summary.get("runtime_data_available") else None,
         "vfdRuntimeSec" : run if summary.get("runtime_data_available") else None,
-        "outputT"       : summary.get("tonnage_actual"),
+        "outputT"       : tonnage_actual,
+        "productionEstimated": prod_estimated,
         "goodOutputT"   : (
             summary.get("tonnage_good")
             if summary.get("quality_data_complete") else None
         ),
         "productionAvailable": production_available,
-        "runtimeAvailable": summary.get("runtime_data_available", False),
-        "downtimeAvailable": summary.get("runtime_data_available", False),
+        "runtimeAvailable": runtime_ok,
+        "downtimeAvailable": runtime_ok,
         "avgTph"        : round(
-            (summary.get("tonnage_actual", 0) or 0) / (run / 3600), 2
-        ) if production_available and state_complete and run > 0 else None,
+            (tonnage_actual or 0) / (run / 3600), 2
+        ) if production_available and run > 0 and (state_complete or prod_estimated) else None,
         "idealTph"      : summary.get("ideal_crusher_tph", 0),
         "states"        : {"EMPTY": no_feed, "PARTIAL": stuck, "FULL": run},
         "detections"    : {"EMPTY": 0, "PARTIAL": 0, "FULL": 0},
@@ -1194,10 +1289,10 @@ async def pwa_analytics(
         "oee"           : {
             "availability": avail,
             "availabilityRaw": summary.get("availability_raw_pct"),
-            "availabilityBasis": summary.get("availability_basis"),
-            "availabilityStatus": summary.get("availability_status"),
+            "availabilityBasis": summary.get("availability_basis") if not avail_estimated else "observed_telemetry",
+            "availabilityStatus": summary.get("availability_status") if not avail_estimated else "Run time / observed time",
             "performance": perf,
-            "performanceStatus": summary.get("performance_status"),
+            "performanceStatus": summary.get("performance_status") if not perf_estimated else "Estimated from drive speed",
             "quality": quality,
             "qualityStatus": summary.get("quality_status"),
             "overall": overall,
@@ -1278,6 +1373,199 @@ async def db_summary():
     return JSONResponse({"summary": data})
 
 
+# ── Persistent operator settings (profile, company, frequencies, support) ──
+import sqlite3 as _sqlite3
+
+_SETTINGS_KEYS = {
+    "companyName", "plantName", "companyLogo", "profileName", "profileRole", "profilePhoto",
+    "freqFull", "freqPartial", "freqEmpty", "manualMin", "manualMax", "manualDefault",
+    "supportPhone", "supportCountryCode", "supportEmail",
+}
+_SETTINGS_DB = os.environ.get("DB_PATH") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "crusher_data.db")
+
+
+_SETTINGS_JSON = os.path.join(os.path.dirname(_SETTINGS_DB) or ".", "settings_backup.json")
+
+
+def _settings_mirror(data: dict) -> None:
+    """Second copy (plain JSON) so a locked/odd database never loses operator settings."""
+    try:
+        tmp = _SETTINGS_JSON + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, _SETTINGS_JSON)
+    except Exception:
+        log.exception("settings mirror write failed")
+
+
+def _settings_mirror_read() -> dict:
+    try:
+        with open(_SETTINGS_JSON, encoding="utf-8") as f:
+            d = json.load(f)
+            return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _settings_conn():
+    con = _sqlite3.connect(_SETTINGS_DB, timeout=10)
+    con.execute("CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT)")
+    return con
+
+
+def _settings_read() -> dict:
+    data = _settings_mirror_read()
+    try:
+        con = _settings_conn()
+        try:
+            data.update({k: json.loads(v) for k, v in con.execute("SELECT key, value FROM app_settings")})
+        finally:
+            con.close()
+    except Exception:
+        log.exception("settings db read failed (using JSON copy)")
+    return data
+
+
+def _settings_write(partial: dict) -> dict:
+    merged = _settings_mirror_read()
+    merged.update(partial)
+    _settings_mirror(merged)          # always keep the JSON copy current
+    try:
+        return _settings_write_db(partial, merged)
+    except Exception:
+        log.exception("settings db write failed (JSON copy saved)")
+        return merged
+
+
+def _settings_write_db(partial: dict, merged: dict) -> dict:
+    con = _settings_conn()
+    try:
+        now = datetime.now().isoformat(timespec="seconds")
+        for k, v in partial.items():
+            con.execute(
+                "INSERT INTO app_settings(key, value, updated_at) VALUES(?,?,?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                (k, json.dumps(v), now),
+            )
+        con.commit()
+        return {**merged, **{k: json.loads(v) for k, v in con.execute("SELECT key, value FROM app_settings")}}
+    finally:
+        con.close()
+
+
+@app.get("/api/v1/settings")
+async def settings_get():
+    """Operator settings stored in the database (survive browser/profile resets)."""
+    try:
+        return JSONResponse({"ok": True, "settings": await asyncio.to_thread(_settings_read)})
+    except Exception as e:
+        log.exception("settings read failed")
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+@app.post("/api/v1/settings")
+async def settings_save(request: Request):
+    """Save a partial settings object. Unknown keys are ignored."""
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError("JSON object expected")
+        partial = {k: v for k, v in body.items() if k in _SETTINGS_KEYS}
+        if len(json.dumps(partial)) > 4_000_000:
+            return JSONResponse({"ok": False, "error": "Settings too large (image?)"}, status_code=413)
+        saved = await asyncio.to_thread(_settings_write, partial)
+        return JSONResponse({"ok": True, "settings": saved})
+    except Exception as e:
+        log.exception("settings save failed")
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+# ── Saved report files (everything downloaded from Analytics is kept here) ──
+from fastapi.responses import FileResponse as _FileResponse
+
+REPORTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reports")
+_REPORT_EXT = {".pdf": "application/pdf", ".csv": "text/csv", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+_MAX_REPORT_BYTES = 60 * 1024 * 1024
+
+
+def _safe_report_name(name: str) -> str:
+    name = os.path.basename((name or "").replace("\\", "/")).strip()
+    base, ext = os.path.splitext(name)
+    ext = ext.lower()
+    if ext not in _REPORT_EXT:
+        raise ValueError("Only .pdf, .csv and .xlsx files are stored")
+    base = "".join(c for c in base if c.isalnum() or c in " ._-()")[:120].strip(" .") or "report"
+    return base + ext
+
+
+@app.post("/api/v1/files")
+async def files_save(request: Request, name: str = ""):
+    """Keep a copy of a report the operator downloaded (raw file body)."""
+    try:
+        fname = _safe_report_name(name)
+        data = await request.body()
+        if not data or len(data) > _MAX_REPORT_BYTES:
+            return JSONResponse({"ok": False, "error": "Empty or too large"}, status_code=400)
+        os.makedirs(REPORTS_DIR, exist_ok=True)
+        path = os.path.join(REPORTS_DIR, fname)
+        if os.path.exists(path):
+            b, e = os.path.splitext(fname)
+            fname = f"{b}_{datetime.now().strftime('%H%M%S')}{e}"
+            path = os.path.join(REPORTS_DIR, fname)
+        await asyncio.to_thread(lambda: open(path, "wb").write(data))
+        return JSONResponse({"ok": True, "name": fname})
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+    except Exception as e:
+        log.exception("report save failed")
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+@app.get("/api/v1/files")
+async def files_list():
+    """List saved report files, newest first."""
+    items = []
+    if os.path.isdir(REPORTS_DIR):
+        for n in os.listdir(REPORTS_DIR):
+            ext = os.path.splitext(n)[1].lower()
+            fp = os.path.join(REPORTS_DIR, n)
+            if ext in _REPORT_EXT and os.path.isfile(fp):
+                st = os.stat(fp)
+                items.append({"name": n, "type": ext[1:], "size": st.st_size,
+                              "modified": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")})
+    items.sort(key=lambda x: x["modified"], reverse=True)
+    return JSONResponse({"ok": True, "folder": REPORTS_DIR, "files": items})
+
+
+@app.get("/api/v1/files/{name}")
+async def files_get(name: str, download: int = 0):
+    try:
+        fname = _safe_report_name(name)
+    except ValueError:
+        return JSONResponse({"ok": False, "error": "Bad file name"}, status_code=400)
+    path = os.path.join(REPORTS_DIR, fname)
+    if not os.path.isfile(path):
+        return JSONResponse({"ok": False, "error": "File not found"}, status_code=404)
+    disp = "attachment" if download else "inline"
+    return _FileResponse(path, media_type=_REPORT_EXT[os.path.splitext(fname)[1].lower()],
+                         headers={"Content-Disposition": f'{disp}; filename="{fname}"'})
+
+
+@app.delete("/api/v1/files/{name}")
+async def files_delete(name: str):
+    try:
+        fname = _safe_report_name(name)
+    except ValueError:
+        return JSONResponse({"ok": False, "error": "Bad file name"}, status_code=400)
+    path = os.path.join(REPORTS_DIR, fname)
+    if not os.path.isfile(path):
+        return JSONResponse({"ok": False, "error": "File not found"}, status_code=404)
+    os.remove(path)
+    return JSONResponse({"ok": True})
+
+
 # ── VFD Endpoints ────────────────────────────────────────────
 
 @app.get("/api/vfd/status")
@@ -1294,9 +1582,20 @@ async def vfd_set(rpm: int):
     """
     if rpm < 0 or rpm > 1500:
         return JSONResponse({"ok": False, "error": "rpm must be 0–1500"}, status_code=400)
+    if crusher_logic.get_state().get("jaw_label") != "jaw empty":
+        return JSONResponse({"ok": False, "error": "Manual control is allowed only while the feeder is EMPTY"}, status_code=409)
+    _manual["on"], _manual["rpm"] = True, rpm
     vfd_controller._last_rpm = -1         # force write even if value unchanged
     await vfd_controller.set_speed(rpm)
     return JSONResponse({"ok": True, "rpm": rpm})
+
+
+@app.post("/api/vfd/auto")
+async def vfd_auto():
+    """Return to AI automatic control."""
+    _manual["on"] = False
+    vfd_controller._last_rpm = -1
+    return JSONResponse({"ok": True, "mode": "AUTO"})
 
 
 @app.post("/api/vfd/stop")

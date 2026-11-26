@@ -1,6 +1,6 @@
 /* Crusher Monitor service worker — offline app shell + push-ready handlers. */
 
-const VERSION = 'cm-v1.2.10';
+const VERSION = 'cm-v1.2.22';
 const SHELL = [
   '/',
   '/index.html',
@@ -47,6 +47,16 @@ const SHELL = [
   '/js/services/auditService.js',
   '/js/core/security.js',
   '/js/ui/pinDialog.js',
+  '/js/ui/powerMenu.js',
+  '/js/views/display.js',
+  '/js/views/downloads.js',
+  '/js/core/sounds.js',
+  '/assets/sounds/notify.wav',
+  '/assets/sounds/alert.wav',
+  '/assets/sounds/boot.wav',
+  '/css/display.css',
+  '/assets/nithil-icon.png',
+  '/assets/kbm-icon.png',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/icons/icon-maskable-512.png',

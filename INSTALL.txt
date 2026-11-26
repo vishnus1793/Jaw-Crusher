@@ -1,10 +1,6 @@
-Copy each file to the same relative path under C:\Crusher\Jaw-Crusher-Monitor\  (replace when asked)
-
-  main.py                                   rotating log file
-  vfd_controller.py                         VFD reconnect back-off (no log spam when COM port missing)
-  requirements.txt                          fixes the broken last line (aiortc==1.15.0pyserial)
-  launcher\launcher.py                      v7: log rotation (+ v6 process-tree kill)
-  launcher\config.json                      app_url with ?osk=1 (touch keyboard)
-  launcher\set_operator_autologon.ps1       NEW - sets Operator password + auto-login + tests as Operator
-  static\js\views\login.js                  demo username/password removed from login screen
-  static\sw.js                              cache version bump so the browser loads the new login.js
+UPDATE-8  (main.py maarudhu -> PC restart / backend restart venum)
+CMD:
+ powershell -Command "Expand-Archive -Force $env:USERPROFILE\Downloads\update-8.zip $env:USERPROFILE\Downloads\update-8"
+ xcopy /E /Y /I "%USERPROFILE%\Downloads\update-8" "C:\Crusher\Jaw-Crusher-Monitor"
+Appuram PC restart pannunga.
+(Production "--" nu vandha .env-la IDEAL_TPH=<unga crusher rated t/h> add pannunga.)

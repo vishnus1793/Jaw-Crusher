@@ -116,7 +116,7 @@ function renderData(root, a) {
         ${metric('power', 'Downtime', a.downtimeSec == null ? '—' : fmtDuration(a.downtimeSec), a.downtimeSec == null ? 'Machine-state telemetry unavailable' : a.oee.availabilityBasis === 'observed_telemetry' ? 'Observed telemetry only' : `${a.stopEvents.length} stop${a.stopEvents.length === 1 ? '' : 's'}`)}
         ${metric('layers', 'Feeder runtime', a.feederRuntimeSec == null ? '—' : fmtDuration(a.feederRuntimeSec))}
         ${metric('zap', 'VFD runtime', a.vfdRuntimeSec == null ? '—' : fmtDuration(a.vfdRuntimeSec))}
-        ${metric('truck', 'Throughput', a.outputT == null ? '—' : `${Math.round(a.outputT).toLocaleString('en-IN')}<small>t</small>`, a.outputT == null ? 'Production data unavailable' : 'Measured production')}
+        ${metric('truck', 'Throughput', a.outputT == null ? '—' : `${Math.round(a.outputT).toLocaleString('en-IN')}<small>t</small>`, a.productionEstimated && a.outputT != null ? 'Estimated from drive speed' : a.outputT == null ? 'Production data unavailable' : 'Measured production')}
         ${metric('gauge', 'Average rate', Number.isFinite(a.avgTph) ? `${a.avgTph.toFixed(0)}<small>t/h</small>` : '—', Number.isFinite(a.avgTph) ? 'Measured output while running' : 'Production or runtime data unavailable')}
       </div>
     </section>
@@ -162,7 +162,7 @@ function renderData(root, a) {
 
       <div class="stack-y">
         <section class="card">
-          <div class="card-head"><div class="card-title">${icon('gauge', { size: 16 })}OEE</div><span class="subtle" style="font-size:12px">${a.period.mode === 'live' ? 'Live' : 'Completed'}</span></div>
+          <div class="card-head"><div class="card-title">${icon('gauge', { size: 16 })}Availability &amp; Performance</div><span class="subtle" style="font-size:12px">${a.period.mode === 'live' ? 'Live' : 'Completed'}</span></div>
           ${oeeMetricsHTML(a.oee)}
           ${oeeInputHTML({ idealTph: a.idealTph, date: p.to, minDate: p.from, maxDate: today })}
         </section>
@@ -305,9 +305,6 @@ async function renderReports(root, a) {
           <div class="kv"><span>Throughput</span><strong>${a.outputT == null ? 'Production data unavailable' : `${Math.round(a.outputT)} t`}</strong></div>
           <div class="kv"><span>Manual overrides</span><strong>${a.vfd.manualPeriods.length}</strong></div>
           <div class="kv"><span>Availability${a.oee.availabilityBasis === 'observed_telemetry' ? ' (observed window)' : ''}</span><strong>${oeeReportValue(a.oee.availability, a.oee.availabilityStatus)}</strong></div>
-          <div class="kv"><span>Performance</span><strong>${oeeReportValue(a.oee.performance, a.oee.performanceStatus)}</strong></div>
-          <div class="kv"><span>Quality</span><strong>${oeeReportValue(a.oee.quality, a.oee.qualityStatus)}</strong></div>
-          <div class="kv"><span>Overall OEE</span><strong>${oeeReportValue(a.oee.overall, a.oee.overallStatus)}</strong></div>
           <div class="kv"><span>Audit records</span><strong>${records.length}</strong></div>
         </section>
         <section class="card">
@@ -389,7 +386,7 @@ export default {
             <input type="date" data-r1 max="${today}" value="${rangeFrom}" aria-label="From date"><span class="subtle">to</span>
             <input type="date" data-r2 max="${today}" value="${rangeTo}" aria-label="To date">
           </div>
-          ${tab === 'analytics' ? `<button class="btn btn-primary btn-sm" data-download style="margin-left:auto">${icon('download', { size: 17 })}Download Report</button>` : ''}
+          <a class="btn btn-ghost btn-sm" href="#/downloads" style="margin-left:auto">${icon('file', { size: 17 })}Downloaded files</a>${tab === 'analytics' ? `<button class="btn btn-primary btn-sm" data-download>${icon('download', { size: 17 })}Download Report</button>` : ''}
         </div>
         <div class="period-label" data-plabel></div>
         <div class="period-label" data-range-err></div>

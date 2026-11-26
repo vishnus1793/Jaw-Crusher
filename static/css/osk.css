@@ -70,3 +70,11 @@ html.osk-open .bottom-nav, html.osk-open .update-banner { visibility: hidden; }
 }
 @media (prefers-reduced-motion: no-preference) { .osk:not([hidden]) { animation: osk-up .16s ease-out; } }
 @keyframes osk-up { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* Draggable keyboard */
+.osk-grip { display: flex; align-items: center; justify-content: center; height: 22px; margin: -4px 0 0; cursor: grab; touch-action: none; }
+.osk-grip span { width: 56px; height: 5px; border-radius: 99px; background: var(--border-2, #b8c2d1); }
+.osk-grip:active { cursor: grabbing; }
+.osk.osk-float { right: auto; bottom: auto; margin: 0; border-radius: 16px; border: 1px solid var(--border-2, #cfd7e3); box-shadow: 0 14px 44px rgba(15, 23, 42, .35); width: min(1000px, 96vw); }
+.osk.osk-float.osk-num { width: min(380px, 96vw); }
+

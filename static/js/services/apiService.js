@@ -80,6 +80,8 @@ function piStateToSnap(d = {}) {
   const targetHz = rpmToHz(targetRpm);
 
   const aiState = JAW_TO_AI[jawLabel] || 'EMPTY';
+  const manualOn = d.vfd_manual === true;
+  const manualHzVal = rpmToHz(Number(d.vfd_manual_rpm) || 0);
 
   let driveStatus = 'Stopped';
 
@@ -114,13 +116,13 @@ function piStateToSnap(d = {}) {
     },
 
     vfd: {
-      requestedMode: 'AUTO',
-      mode: 'AUTO',
+      requestedMode: manualOn ? 'MANUAL' : 'AUTO',
+      mode: manualOn ? 'MANUAL' : 'AUTO',
 
       // These are target-derived values, not measured output frequency.
-      manualHz: targetHz,
-      commandHz: targetHz,
-      outputHz: targetHz,
+      manualHz: manualOn || manualHzVal ? manualHzVal : targetHz,
+      commandHz: manualOn ? manualHzVal : targetHz,
+      outputHz: manualOn ? manualHzVal : targetHz,
       autoHz: targetHz,
 
       manualAllowed: aiState === 'EMPTY',
@@ -160,7 +162,7 @@ async function request(path, opts = {}) {
 
       try {
         const errorBody = await response.json();
-        detail = errorBody.detail || errorBody.message || '';
+        detail = errorBody.detail || errorBody.error || errorBody.message || '';
       } catch {
         // Response was not JSON.
       }
@@ -609,35 +611,21 @@ export const apiService = {
 
   async setControl(body = {}) {
     try {
-      if (body.mode === 'MANUAL' && body.manualHz != null) {
-        const rpm = Math.round(
-          Number(body.manualHz) * 1500 / 50
-        );
-
-        if (!Number.isFinite(rpm) || rpm <= 0) {
-          throw new Error('Invalid manual frequency');
-        }
-
-        await request(`/api/vfd/set/${rpm}`, {
-          method: 'POST',
-        });
-
-      } else if (body.mode === 'AUTO') {
-        // The Pi background task resumes AI-based control.
-        // No explicit command is required.
+      if (body.mode === 'AUTO') {
+        await request('/api/vfd/auto', { method: 'POST' });
+      } else if (body.manualHz != null && (body.mode === 'MANUAL' || body.mode == null)) {
+        // MANUAL, or a new manual speed while already in manual (no mode in the request)
+        const rpm = Math.round(Number(body.manualHz) * 1500 / 50);
+        if (!Number.isFinite(rpm) || rpm <= 0) throw new Error('Invalid manual frequency');
+        await request(`/api/vfd/set/${rpm}`, { method: 'POST' });
       } else {
         throw new Error('Unsupported VFD control mode');
       }
-
+      this.refresh?.();
       return { ok: true };
-
     } catch (error) {
       console.error('apiService: VFD command failed:', error);
-
-      return {
-        ok: false,
-        error: `Command not accepted: ${error.message}`,
-      };
+      return { ok: false, error: `Command not accepted: ${error.message}` };
     }
   },
 

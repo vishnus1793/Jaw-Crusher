@@ -23,8 +23,6 @@ export function oeeMetricsHTML(oee) {
       oee.availability, oee.availabilityStatus,
     ],
     ['Performance', oee.performance, oee.performanceStatus],
-    ['Quality', oee.quality, oee.qualityStatus],
-    ['Overall OEE', oee.overall, oee.overallStatus],
   ];
 
   return `<div class="oee-parts">${metrics.map(([label, value, status]) => {

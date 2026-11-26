@@ -1,6 +1,7 @@
 /** Profile & Settings: profile, company branding, feeder frequencies, preferences, account. */
 
 import { settings, validateFrequencies } from '../core/settings.js';
+import { sound } from '../core/sounds.js';
 import { auth } from '../core/auth.js';
 import { APP, DEFAULT_SETTINGS } from '../config.js';
 import { icon } from '../ui/icons.js';
@@ -124,7 +125,7 @@ function editCompany() {
 
 const EMPTY_FIELDS = ['freqEmpty', 'manualMin', 'manualMax'];
 
-function editFrequencies() {
+export function editFrequencies() {
   const s = settings.all;
   let unlocked = pinGuard.recentlyVerified; // shared 5-minute PIN window
   modal({
@@ -333,6 +334,12 @@ export default {
               <span class="grow"><span class="label">Push notifications</span><span class="desc" style="display:block" data-notif-state>${esc(notifState)}</span></span>
               <label class="switch"><input type="checkbox" data-notif ${s.notifications ? 'checked' : ''} ${notifications.supported ? '' : 'disabled'} aria-label="Push notifications"><span></span></label>
             </div>
+            <div class="list-row">
+              <span class="icon-tile soft-amber">${icon('zap', { size: 18 })}</span>
+              <span class="grow"><span class="label">Alert sounds</span><span class="desc" style="display:block">Steel-bell notification and fault alarm</span></span>
+              <button type="button" class="btn btn-ghost btn-sm" data-sound-test style="margin-right:10px">Test</button>
+              <label class="switch"><input type="checkbox" data-sound ${sound.enabled ? 'checked' : ''} aria-label="Alert sounds"><span></span></label>
+            </div>
             <div data-install-row></div>
           </div>
 
@@ -340,6 +347,7 @@ export default {
           <div class="list">
             ${row({ ic: 'lock', label: 'Change password', act: 'password' })}
             ${row({ ic: 'phone', tone: 'green', label: 'Support contact', desc: `${esc(s.supportPhone)} · ${esc(s.supportEmail)}`, act: 'support' })}
+            ${row({ ic: 'file', tone: 'green', label: 'Downloaded files', desc: 'Reports saved from Analytics', href: '#/downloads' })}
             ${row({ ic: 'help', label: 'Help & Support', desc: 'WhatsApp, call or email', href: '#/help' })}
           </div>
 
@@ -360,8 +368,8 @@ export default {
       password: changePassword,
       install: installFlow,
       logout: async () => {
-        const ok = await confirmDialog({ title: 'Logout', message: 'Are you sure you want to logout?', confirmLabel: 'Logout', danger: true });
-        if (ok) document.dispatchEvent(new Event('cm:logout'));
+        const { logoutWithPin } = await import('../ui/powerMenu.js');
+        await logoutWithPin();
       },
     };
     root.addEventListener('click', (e) => {
@@ -375,6 +383,9 @@ export default {
       settings.update({ theme: b.dataset.t });
       root.querySelectorAll('[data-t]').forEach((x) => x.classList.toggle('on', x === b));
     });
+
+    $('[data-sound]', root).addEventListener('change', (e) => { sound.enabled = e.target.checked; if (e.target.checked) sound.play('notify', { force: true }); });
+    $('[data-sound-test]', root).addEventListener('click', () => sound.play('notify', { force: true }));
 
     $('[data-notif]', root).addEventListener('change', async (e) => {
       const stateEl = $('[data-notif-state]', root);

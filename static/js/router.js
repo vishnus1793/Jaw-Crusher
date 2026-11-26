@@ -8,10 +8,11 @@ import alerts from './views/alerts.js';
 import analytics from './views/analytics.js';
 import profile from './views/profile.js';
 import help from './views/help.js';
+import downloads from './views/downloads.js';
 import { setActiveNav, setHeader } from './ui/shell.js';
 import { store } from './core/store.js';
 
-const VIEWS = { dashboard, machine, camera, alerts, analytics, profile, help };
+const VIEWS = { dashboard, machine, camera, alerts, analytics, profile, help, downloads };
 let current = null;
 let unsub = null;
 

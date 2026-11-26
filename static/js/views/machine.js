@@ -131,7 +131,7 @@ export default {
 
         <div class="stack-y">
           <section class="card" aria-label="Automatic frequencies">
-            <div class="card-head"><div class="card-title">${icon('layers', { size: 16 })}Automatic Frequencies</div><a class="card-link" href="#/profile?edit=freq">Edit ${icon('chevron', { size: 16 })}</a></div>
+            <div class="card-head"><div class="card-title">${icon('layers', { size: 16 })}Automatic Frequencies</div><button type="button" class="card-link" data-edit-freq style="background:none;border:0;cursor:pointer;font:inherit">Edit ${icon('chevron', { size: 16 })}</button></div>
             <div data-freq></div>
             <p class="form-note" style="margin-top:12px">AUTO uses the frequency configured for the detected AI state. Manual range: <strong data-range-note></strong>.</p>
           </section>
@@ -164,6 +164,9 @@ export default {
           </details>` : ''}
         </div>
       </div>`;
+
+    // Edit automatic frequencies right here (no jump to Profile)
+    $('[data-edit-freq]', root)?.addEventListener('click', async () => { (await import('./profile.js')).editFrequencies(); });
 
     // Mode buttons
     root.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', async () => {

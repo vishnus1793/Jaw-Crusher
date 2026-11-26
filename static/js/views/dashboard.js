@@ -182,7 +182,7 @@ async function loadToday(root) {
     if (!el) return;
 
     setHTML(el, `
-      <div class="grid-4">
+      <div class="grid-4" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
         <div class="metric">
           <div class="eyebrow">${icon('clock', { size: 14 })}Runtime</div>
           <div class="metric-val">${a.runtimeSec == null ? '—' : fmtDuration(a.runtimeSec)}</div>
@@ -198,17 +198,11 @@ async function loadToday(root) {
         <div class="metric">
           <div class="eyebrow">${icon('truck', { size: 14 })}Production</div>
           <div class="metric-val">${a.outputT == null ? '—' : `${Math.round(a.outputT)}<small>t</small>`}</div>
-          <div class="metric-sub">${a.outputT == null ? 'Production data unavailable' : Number.isFinite(a.avgTph) ? `${a.avgTph.toFixed(0)} t/h average` : 'Operating-time data unavailable'}</div>
-        </div>
-
-        <div class="metric">
-          <div class="eyebrow">${icon('gauge', { size: 14 })}OEE</div>
-          <div class="metric-val">${fmtOeePercent(a.oee.overall, a.oee.overallStatus)}</div>
-          <div class="metric-sub">${a.oee.overallStatus ? esc(a.oee.overallStatus) : a.oee.overall == null ? 'OEE data unavailable' : 'Overall equipment effectiveness'}</div>
+          <div class="metric-sub">${a.outputT == null ? 'Production data unavailable' : a.productionEstimated ? `Estimated from drive speed${Number.isFinite(a.avgTph) ? ` · ${a.avgTph.toFixed(0)} t/h` : ''}` : Number.isFinite(a.avgTph) ? `${a.avgTph.toFixed(0)} t/h average` : 'Operating-time data unavailable'}</div>
         </div>
       </div>
       <div style="border-top:1px solid var(--border);margin-top:12px;padding-top:12px">
-        <div class="card-head"><div class="card-title">${icon('gauge', { size: 16 })}OEE Metrics</div></div>
+        <div class="card-head"><div class="card-title">${icon('gauge', { size: 16 })}Availability &amp; Performance</div></div>
         ${oeeMetricsHTML(a.oee)}
         ${oeeInputHTML({ idealTph: a.idealTph, date: today })}
       </div>

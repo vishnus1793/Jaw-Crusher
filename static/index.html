@@ -15,9 +15,10 @@
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" media="print" onload="this.media='all'">
   <link rel="stylesheet" href="/css/app.css">
   <link rel="stylesheet" href="/css/osk.css">
+  <link rel="stylesheet" href="/css/display.css">
   <script>
     // Apply theme before first paint to avoid a flash.
     (function () {
@@ -34,9 +35,54 @@
   <a class="skip-link" href="#view" data-skip hidden>Skip to content</a>
   <noscript><p style="padding:24px">Crusher Monitor needs JavaScript enabled.</p></noscript>
   <div id="login-root"></div>
+  <div id="display-root" hidden></div>
   <div id="app" class="app" hidden></div>
   <div id="modal-root"></div>
   <div id="toast-root" aria-live="polite"></div>
+  <script>
+    // Boot guard: never leave a blank white screen. Shows the error and offers a clean reload.
+    (function () {
+      var shown = false;
+      function show(msg) {
+        if (shown) return; shown = true;
+        var d = document.createElement('div');
+        d.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#0f1116;color:#fff;font:16px Segoe UI,Arial,sans-serif;padding:40px;overflow:auto';
+        d.innerHTML = '<h2 style="margin:0 0 12px">Crusher Monitor could not start</h2><pre style="white-space:pre-wrap;color:#ffb02e;font-size:14px"></pre>' +
+          '<button id="cm-fix" style="margin-top:18px;padding:16px 28px;font-size:18px;border:0;border-radius:12px;background:#ff9a1f;color:#111;font-weight:700">Clear cache &amp; reload</button>';
+        d.querySelector('pre').textContent = msg;
+        document.body.appendChild(d);
+        document.getElementById('cm-fix').onclick = function () {
+          Promise.all([
+            navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(function (r) { return Promise.all(r.map(function (x) { return x.unregister(); })); }) : 0,
+            window.caches ? caches.keys().then(function (k) { return Promise.all(k.map(function (x) { return caches.delete(x); })); }) : 0
+          ]).catch(function () {}).then(function () { location.reload(); });
+        };
+      }
+      var errs = [];
+      // capture-phase: also catches failed <script>/<link> loads (missing module files)
+      window.addEventListener('error', function (e) { var t = e.target; if (t && t !== window && (t.src || t.href)) errs.push('FAILED TO LOAD: ' + (t.src || t.href)); }, true);
+      ['error', 'warn'].forEach(function (k) { var o = console[k]; console[k] = function () { try { errs.push(k + ': ' + [].slice.call(arguments).map(function (a) { return (a && a.message) || String(a); }).join(' ').slice(0, 300)); } catch (x) {} return o.apply(console, arguments); }; });
+      window.__cmBoot = function (m) { errs.push('boot: ' + m); };
+      // modules: walk the import graph and report missing files; re-import to surface the real load error
+      var seen = {};
+      function walk(url) {
+        if (seen[url]) return; seen[url] = 1;
+        fetch(url).then(function (r) { if (!r.ok) { errs.push('HTTP ' + r.status + ' ' + url); return ''; } return r.text(); }).then(function (t) {
+          (t.match(/(?:from|import)\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g) || []).forEach(function (x) {
+            var p = x.replace(/^[^'"]*['"]|['"]$/g, ''); walk(new URL(p, new URL(url, location.href)).pathname);
+          });
+        }).catch(function () { errs.push('fetch failed ' + url); });
+      }
+      walk('/js/main.js');
+      setTimeout(function () { try { import('/js/main.js').catch(function (e) { errs.push('IMPORT ERROR: ' + (e && e.message)); }); } catch (x) {} }, 5000);
+      window.addEventListener('error', function (e) { errs.push((e.message || 'Script error') + (e.filename ? ' @ ' + e.filename.split('/').slice(-2).join('/') + ':' + e.lineno : '')); });
+      window.addEventListener('unhandledrejection', function (e) { errs.push('Unhandled: ' + ((e.reason && e.reason.message) || e.reason)); });
+      setTimeout(function () {
+        var vis = ['login-root', 'display-root', 'app'].some(function (id) { var el = document.getElementById(id); return el && !el.hidden && el.children.length; });
+        if (!vis) show('The screen did not load within 8 seconds.\n\n' + (errs.slice(-10).join('\n') || 'No script error recorded (files may be missing or cached wrongly).') + '\n\nPress the button to clear the cached files.');
+      }, 8000);
+    })();
+  </script>
   <script type="module" src="/js/main.js"></script>
   <script type="module" src="/js/osk.js"></script>
 </body>

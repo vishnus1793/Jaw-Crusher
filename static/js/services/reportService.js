@@ -213,7 +213,17 @@ export function composeReport({ type = 'operational', analytics, audit = [], per
   return r;
 }
 
+/** Also keep a copy on the PC (shown on the Downloaded Files page). Failure never blocks the download. */
+function keepCopy(blob, name) {
+  try {
+    fetch(`/api/v1/files?name=${encodeURIComponent(name)}`, { method: 'POST', body: blob, headers: { 'Content-Type': 'application/octet-stream' } })
+      .then((r) => { if (r.ok) document.dispatchEvent(new Event('cm:files')); })
+      .catch(() => {});
+  } catch { /* ignore */ }
+}
+
 function download(blob, name) {
+  keepCopy(blob, name);
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -279,7 +289,8 @@ export async function exportExcel(r) {
   trend['!cols'] = [{ wch: 24 }, { wch: 16 }];
   XLSX.utils.book_append_sheet(wb, trend, 'VFD Trend');
   }
-  XLSX.writeFile(wb, `${r.fileBase}.xlsx`);
+  const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+  download(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${r.fileBase}.xlsx`);
 }
 
 /* ── PDF ── */
@@ -372,7 +383,7 @@ export async function exportPDF(r) {
     doc.text(`${APP.name} v${APP.version}`, M, H - 7);
     doc.text(`Page ${i} of ${pages}`, W - M, H - 7, { align: 'right' });
   }
-  doc.save(`${r.fileBase}.pdf`);
+  download(doc.output('blob'), `${r.fileBase}.pdf`);
 }
 
 async function imageToDataURL(src) {

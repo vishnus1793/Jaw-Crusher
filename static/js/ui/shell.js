@@ -7,6 +7,9 @@ import { store } from '../core/store.js';
 import { esc } from '../core/format.js';
 import { pwa } from '../pwa/install.js';
 import { APP } from '../config.js';
+import { powerButtonHTML, initPowerMenu } from './powerMenu.js';
+
+initPowerMenu();
 
 export const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
@@ -60,7 +63,7 @@ export function updateAlertBadges() {
 }
 
 export function setActiveNav(id) {
-  const navId = id === 'help' ? 'profile' : id;
+  const navId = id === 'help' ? 'profile' : id === 'downloads' ? 'analytics' : id;
   document.querySelectorAll('[data-nav]').forEach((a) => {
     const on = a.dataset.nav === navId;
     a.classList.toggle('active', on);
@@ -84,7 +87,7 @@ export function setHeader(head) {
     top.innerHTML = `
       <div class="brand-logo" data-logo>${logoHTML(38)}</div>
       <div class="topbar-title"><h1>${esc(s.companyName)}</h1><p>${esc(s.plantName)}</p></div>
-      <div class="topbar-actions">${bell}${avatar}</div>`;
+      <div class="topbar-actions">${bell}<button class="top-btn" type="button" data-display-btn aria-label="Display screen" title="Display screen"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>${powerButtonHTML('top-btn')}${avatar}</div>`;
   } else {
     top.innerHTML = `
       ${head.back ? `<a class="top-btn" href="${head.back}" aria-label="Back">${icon('back')}</a>` : ''}
@@ -98,6 +101,8 @@ export function setHeader(head) {
     <div class="head-actions">
       ${head.deskActions || ''}
       <a class="icon-btn" href="#/alerts" aria-label="Alerts">${icon('bell')}<span class="badge" data-alert-badge ${unread ? '' : 'hidden'}>${unread}</span></a>
+      <button class="icon-btn" type="button" data-display-btn aria-label="Display screen" title="Display screen"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg></button>
+      ${powerButtonHTML('icon-btn')}
       <a href="#/profile" aria-label="Profile">${avatarHTML(42)}</a>
     </div>`;
   updateAlertBadges();

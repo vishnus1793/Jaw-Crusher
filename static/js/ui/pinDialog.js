@@ -17,7 +17,7 @@ export function requestPin({ title = 'PIN Required', message = 'Enter PIN to mod
           <div class="pin-head">${icon('lock', { size: 22 })}<p>${esc(message)}</p></div>
           <label class="field">
             <span class="field-label">PIN</span>
-            <input class="pin-input" name="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4"
+            <input class="pin-input" name="pin" type="password" inputmode="numeric" data-osk-mode="digits" pattern="[0-9]*" maxlength="4"
               autocomplete="off" autocorrect="off" spellcheck="false" placeholder="••••" aria-label="4-digit PIN">
             <span class="field-error" data-err="pin" role="alert"></span>
           </label>

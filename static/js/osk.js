@@ -64,6 +64,14 @@ const NUMPAD = [
   [K('0', '0', '', 2), K('Hide', 'hide', 'osk-fn'), K('Done', 'enter', 'osk-fn osk-accent')],
 ];
 
+const DIGITS = [
+  [...chars('789'), K('⌫', 'backspace', 'osk-fn')],
+  [...chars('456'), K('Hide', 'hide', 'osk-fn')],
+  [...chars('123'), K('Done', 'enter', 'osk-fn osk-accent')],
+  [K('', 'spacer', 'osk-spacer', 1), K('0', '0', '', 1), K('', 'spacer', 'osk-spacer', 2)],
+];
+const digitsOnly = (el) => !!el && el.dataset && el.dataset.oskMode === 'digits';
+
 // ── State ─────────────────────────────────────────────────────────────────
 let target = null;            // the field being typed into
 let mode = 'alpha';           // alpha | sym | numpad
@@ -82,7 +90,9 @@ function isField(el) { return !!el && el.matches && el.matches(FIELD) && !el.dis
 function visible(el) { return el.getClientRects().length > 0; }
 function isNumeric(el) {
   if (el.tagName === 'TEXTAREA') return false;
-  const t = el.type, m = (el.getAttribute('inputmode') || el.dataset.oskMode || '').toLowerCase();
+  const t = el.type;
+  const im = savedInputMode.has(el) ? savedInputMode.get(el) : el.getAttribute('inputmode');
+  const m = (el.dataset.oskMode === 'digits' ? 'numeric' : (im && im !== 'none' ? im : el.dataset.oskMode || '')).toLowerCase();
   return t === 'number' || t === 'tel' || m === 'numeric' || m === 'decimal' || m === 'tel';
 }
 
@@ -117,10 +127,61 @@ function build() {
   document.body.appendChild(fab);
 }
 
+// ── Draggable keyboard (position is remembered on this device) ────────────
+const POS_KEY = 'cm.oskPos';
+let pos = null;
+try { pos = JSON.parse(localStorage.getItem(POS_KEY) || 'null'); } catch { pos = null; }
+const floating = () => !!pos;
+
+function applyPos() {
+  if (!pos) { kb.classList.remove('osk-float'); kb.style.left = kb.style.top = ''; return; }
+  kb.classList.add('osk-float');
+  const w = kb.offsetWidth, h = kb.offsetHeight;
+  const x = Math.min(Math.max(0, pos.x), Math.max(0, innerWidth - w));
+  const y = Math.min(Math.max(0, pos.y), Math.max(0, innerHeight - h));
+  kb.style.left = x + 'px'; kb.style.top = y + 'px';
+}
+function savePos() { try { if (pos) localStorage.setItem(POS_KEY, JSON.stringify(pos)); else localStorage.removeItem(POS_KEY); } catch { /* ignore */ } }
+
+function wireDrag() {
+  let drag = null;
+  kb.addEventListener('pointerdown', (e) => {
+    const grip = e.target.closest('.osk-grip');
+    if (!grip) return;
+    e.preventDefault();
+    const r = kb.getBoundingClientRect();
+    drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, id: e.pointerId };
+    grip.setPointerCapture?.(e.pointerId);
+    pos = { x: r.left, y: r.top };
+    applyPos();
+    document.documentElement.style.setProperty('--osk-h', '0px');
+  });
+  kb.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    pos = { x: e.clientX - drag.dx, y: e.clientY - drag.dy };
+    applyPos();
+  });
+  const end = (e) => {
+    if (!drag || (e && e.pointerId !== drag.id)) return;
+    drag = null;
+    if (pos) { pos = { x: parseFloat(kb.style.left) || 0, y: parseFloat(kb.style.top) || 0 }; savePos(); }
+  };
+  kb.addEventListener('pointerup', end);
+  kb.addEventListener('pointercancel', end);
+  // Double-tap the grip to dock the keyboard back at the bottom.
+  kb.addEventListener('dblclick', (e) => {
+    if (!e.target.closest('.osk-grip')) return;
+    pos = null; savePos(); applyPos();
+    document.documentElement.style.setProperty('--osk-h', kb.offsetHeight + 'px');
+  });
+  window.addEventListener('resize', () => { if (open && pos) applyPos(); });
+}
+
 function render() {
-  const rows = mode === 'numpad' ? NUMPAD : mode === 'sym' ? TEXT_SYM : TEXT_LOWER;
-  kb.className = 'osk' + (mode === 'numpad' ? ' osk-num' : '') + (shift || caps ? ' osk-shifted' : '');
-  kb.innerHTML = rows.map((row) =>
+  const rows = mode === 'numpad' ? (digitsOnly(target) ? DIGITS : NUMPAD) : mode === 'sym' ? TEXT_SYM : TEXT_LOWER;
+  kb.dataset.digits = String(mode === 'numpad' && digitsOnly(target));
+  kb.className = 'osk' + (pos ? ' osk-float' : '') + (mode === 'numpad' ? ' osk-num' : '') + (shift || caps ? ' osk-shifted' : '');
+  kb.innerHTML = '<div class="osk-grip" title="Drag to move · double-tap to dock" aria-label="Drag to move the keyboard"><span></span></div>' + rows.map((row) =>
     '<div class="osk-row">' + row.map((k) => {
       if (k.key === 'spacer') return `<span class="osk-gap" style="flex:${k.grow}"></span>`;
       let label = k.label;
@@ -142,10 +203,11 @@ function openFor(el, fromButton = true) {
   suppressNativeKeyboard(el);
   render();
   kb.hidden = false;
+  applyPos();
   open = true;
   document.documentElement.classList.add('osk-open');
   requestAnimationFrame(() => {
-    document.documentElement.style.setProperty('--osk-h', kb.offsetHeight + 'px');
+    document.documentElement.style.setProperty('--osk-h', floating() ? '0px' : kb.offsetHeight + 'px');
     if (document.activeElement !== el) el.focus({ preventScroll: true });
     reveal(el);
     syncUi();
@@ -171,6 +233,7 @@ function suppressNativeKeyboard(el) {
 
 // Keep the focused field visible above the keyboard (also inside fixed dialogs).
 function reveal(el) {
+  if (floating()) return; // the operator placed the keyboard; do not scroll the page
   const kbTop = innerHeight - kb.offsetHeight;
   let r = el.getBoundingClientRect();
   if (r.bottom + 12 <= kbTop && r.top >= 0) return;
@@ -281,8 +344,15 @@ function enter(el) {
   const ev = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true });
   const go = el.dispatchEvent(ev);
   el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true }));
-  if (go && el.form) el.form.requestSubmit();
+  // Commit the typed value (typing through the on-screen keys only fires "input").
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+  const scope = el.form || el.closest('[role="dialog"], .modal, dialog') || null;
+  const fields = scope ? [...scope.querySelectorAll(FIELD)].filter((f) => isField(f) && visible(f) && !f.disabled && !f.readOnly) : [];
+  const i = fields.indexOf(el);
+  if (go && el.form && fields.length <= 1) { el.form.requestSubmit(); return hide(); } // PIN-style single field
+  if (go && i >= 0 && i < fields.length - 1) { fields[i + 1].focus(); return; }     // next field, keyboard stays
   hide();
+  try { el.blur(); } catch { /* ignore */ }
 }
 
 // ── Page watching ─────────────────────────────────────────────────────────
@@ -296,7 +366,7 @@ document.addEventListener('focusin', (e) => {
   target = el;
   if (autoMode()) {
     suppressNativeKeyboard(el);
-    if (!open || kb.classList.contains('osk-num') !== isNumeric(el)) openFor(el, false);
+    if (!open || kb.classList.contains('osk-num') !== isNumeric(el) || kb.dataset.digits !== String(digitsOnly(el))) { openFor(el, false); }
     else { reveal(el); }
   } else if (open) {
     mode = isNumeric(el) ? 'numpad' : (mode === 'numpad' ? 'alpha' : mode);
@@ -354,6 +424,7 @@ function addInline(host, input) {
 
 function init() {
   build();
+  wireDrag();
   new MutationObserver(queueScan).observe(document.body, { childList: true, subtree: true });
   scan();
 }
