@@ -9,7 +9,7 @@ let current = { ...DEFAULT_SETTINGS, ...local.get('settings', {}) };
 /* ── Server sync: settings are stored in the backend database (the browser copy is a cache) ── */
 const SYNC_KEYS = ['companyName', 'plantName', 'companyLogo', 'profileName', 'profileRole', 'profilePhoto',
   'freqFull', 'freqPartial', 'freqEmpty', 'manualMin', 'manualMax', 'manualDefault',
-  'supportPhone', 'supportCountryCode', 'supportEmail'];
+  'supportPhone', 'supportCountryCode', 'supportEmail', 'mailTo', 'authSession', 'theme', 'demoPassword'];
 const syncOn = () => APP.dataSource !== 'mock';
 let dirty = local.get('settingsDirty', {}) || {};   // unsent changes survive a restart
 let saveState = Object.keys(dirty).length ? 'pending' : 'saved';
@@ -75,6 +75,14 @@ export const settings = {
     try {
       if (Object.keys(dirty).length) await pushNow();
       const { settings: remote } = await api('GET');
+      // Sign-in + password live in the PC database too, so they survive a wiped browser profile.
+      if (!('authSession' in dirty)) {
+        const ls = local.get('session');
+        if (remote && remote.authSession && !ls) local.set('session', remote.authSession);
+        else if (remote && remote.authSession === null && ls) local.remove('session');
+        else if (ls && !(remote && 'authSession' in remote)) dirty.authSession = ls;
+      }
+      if (remote && remote.demoPassword && !('demoPassword' in dirty)) local.set('demoPassword', remote.demoPassword);
       const keys = Object.keys(remote || {}).filter((k) => SYNC_KEYS.includes(k) && !(k in dirty));
       if (!keys.length) { // first run with a database: upload what this device already has
         SYNC_KEYS.forEach((k) => { if (JSON.stringify(current[k]) !== JSON.stringify(DEFAULT_SETTINGS[k])) dirty[k] = current[k]; });

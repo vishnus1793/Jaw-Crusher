@@ -1379,7 +1379,7 @@ import sqlite3 as _sqlite3
 _SETTINGS_KEYS = {
     "companyName", "plantName", "companyLogo", "profileName", "profileRole", "profilePhoto",
     "freqFull", "freqPartial", "freqEmpty", "manualMin", "manualMax", "manualDefault",
-    "supportPhone", "supportCountryCode", "supportEmail",
+    "supportPhone", "supportCountryCode", "supportEmail", "mailTo", "authSession", "theme", "demoPassword",
 }
 _SETTINGS_DB = os.environ.get("DB_PATH") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "crusher_data.db")
 
@@ -1781,6 +1781,68 @@ async def mjpeg_stream():
             "X-Accel-Buffering": "no",
         },
     )
+
+
+# ── E-mail a saved report ────────────────────────────────────
+import smtplib as _smtplib
+import ssl as _ssl
+import mimetypes as _mimetypes
+from email.message import EmailMessage as _EmailMessage
+
+
+def _send_report_mail(path: str, fname: str, to: str, subject: str, body: str) -> None:
+    host = os.environ.get("SMTP_HOST", "").strip()
+    user = os.environ.get("SMTP_USER", "").strip()
+    pwd = os.environ.get("SMTP_PASSWORD", "")
+    if not host or not user or not pwd:
+        raise RuntimeError("E-mail is not set up. Add SMTP_HOST, SMTP_USER and SMTP_PASSWORD to the .env file, then restart.")
+    port = int(os.environ.get("SMTP_PORT", "587") or 587)
+    sender = os.environ.get("SMTP_FROM", "").strip() or user
+    msg = _EmailMessage()
+    msg["From"] = sender
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg.set_content(body)
+    ctype = _mimetypes.guess_type(fname)[0] or "application/octet-stream"
+    maintype, _, subtype = ctype.partition("/")
+    with open(path, "rb") as f:
+        msg.add_attachment(f.read(), maintype=maintype, subtype=subtype or "octet-stream", filename=fname)
+    ctx = _ssl.create_default_context()
+    if port == 465:
+        with _smtplib.SMTP_SSL(host, port, context=ctx, timeout=30) as s:
+            s.login(user, pwd)
+            s.send_message(msg)
+    else:
+        with _smtplib.SMTP(host, port, timeout=30) as s:
+            s.ehlo()
+            s.starttls(context=ctx)
+            s.ehlo()
+            s.login(user, pwd)
+            s.send_message(msg)
+
+
+@app.post("/api/v1/files/{name}/email")
+async def files_email(name: str, request: Request):
+    """E-mail one saved report as an attachment. Body: {to, subject?, message?}"""
+    try:
+        data = await request.json()
+        to = str((data or {}).get("to", "")).strip()
+        if not to or "@" not in to or any(c in to for c in "\r\n"):
+            return JSONResponse({"ok": False, "error": "Enter a valid e-mail address"}, status_code=400)
+        fname = os.path.basename(name)
+        path = os.path.join(REPORTS_DIR, fname)
+        if not fname.lower().endswith((".pdf", ".csv", ".xlsx")) or not os.path.isfile(path):
+            return JSONResponse({"ok": False, "error": "File not found"}, status_code=404)
+        subject = str((data or {}).get("subject") or f"Crusher report - {fname}").replace("\r", " ").replace("\n", " ")[:200]
+        body = str((data or {}).get("message") or "Please find the attached crusher report.\n\nKannan Blue Metals - Jaw Crusher Monitor")[:5000]
+        await asyncio.to_thread(_send_report_mail, path, fname, to, subject, body)
+        log.info("Report %s e-mailed to %s", fname, to)
+        return JSONResponse({"ok": True})
+    except RuntimeError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+    except Exception as e:
+        log.exception("report e-mail failed")
+        return JSONResponse({"ok": False, "error": f"Could not send: {e}"}, status_code=500)
 
 
 # ── Dashboard + PWA root files ────────────────────────────────

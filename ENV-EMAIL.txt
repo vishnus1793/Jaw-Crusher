@@ -1,0 +1,8 @@
+EMAIL SETUP - C:\Crusher\Jaw-Crusher-Monitor\.env file-la ithai add pannunga:
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=unga-mail@gmail.com
+SMTP_PASSWORD=<Gmail App Password (16 letters)>
+SMTP_FROM=unga-mail@gmail.com
+(Gmail: Google Account > Security > 2-Step Verification > App passwords. Normal password work aagadhu.)
+Add pannitu PC restart.

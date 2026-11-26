@@ -10,6 +10,7 @@
 import { APP } from '../config.js';
 import { local, session } from './storage.js';
 import { audit } from '../services/auditService.js';
+import { settings } from './settings.js';
 
 const SESSION_KEY = 'session';
 
@@ -35,15 +36,12 @@ export const auth = {
       throw new Error('Incorrect username or password');
     }
     const user = { username: u.toLowerCase(), loginAt: Date.now(), sessionId: Math.random().toString(36).slice(2, 10) };
+    // Stay signed in (even after a restart / power cut) until the user chooses to log out.
     session.set(SESSION_KEY, user);
-    if (remember) {
-      local.set(SESSION_KEY, user);
-      local.set('rememberUser', u);
-    } else {
-      local.remove(SESSION_KEY);
-      local.remove('rememberUser');
-    }
-    audit.record({ action: 'LOGIN', details: remember ? 'Login (remember me)' : 'Login' });
+    local.set(SESSION_KEY, user);
+    settings.update({ authSession: user }); // also kept in the PC database
+    if (remember) local.set('rememberUser', u); else local.remove('rememberUser');
+    audit.record({ action: 'LOGIN', details: 'Login' });
     return user;
   },
 
@@ -52,6 +50,8 @@ export const auth = {
     session.remove(SESSION_KEY);
     session.remove('pinOkUntil');
     local.remove(SESSION_KEY);
+    settings.update({ authSession: null });
+    settings.flush();
   },
 
   /** Returns an object of field → error message; empty object on success. */
@@ -66,6 +66,7 @@ export const auth = {
     else if (next && confirm !== next) errors.confirm = 'Passwords do not match';
     if (Object.keys(errors).length) return errors;
     local.set('demoPassword', next);
+    settings.update({ demoPassword: next });
     audit.record({ action: 'PASSWORD_CHANGED', details: 'Password changed (values are never recorded)' });
     return {};
   },

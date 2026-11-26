@@ -4,6 +4,7 @@ import { icon } from '../ui/icons.js';
 import { esc } from '../core/format.js';
 import { $, modal, toast, confirmDialog } from '../ui/components.js';
 import { requestPin } from '../ui/pinDialog.js';
+import { settings } from '../core/settings.js';
 
 const TYPE = {
   pdf: { label: 'PDF', tone: 'soft-red' },
@@ -25,21 +26,60 @@ async function api(path, opts) {
   return data;
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Ask for the recipient and e-mail the saved report as an attachment. */
+function emailDialog(f) {
+  modal({
+    title: 'Email report',
+    body: `<form data-mailform novalidate class="stack-y">
+        <p class="subtle" style="margin:0;word-break:break-all">${esc(f.name)} · ${fmtSize(f.size)}</p>
+        <label class="field"><span class="label">To</span><input type="email" name="to" autocomplete="off" placeholder="name@example.com" value="${esc(settings.get('mailTo') || '')}"></label>
+        <label class="field"><span class="label">Message (optional)</span><input type="text" name="message" autocomplete="off" placeholder="Please find the attached crusher report."></label>
+        <div class="form-note" data-err role="alert" style="color:var(--red,#e5342b)"></div>
+      </form>`,
+    footer: '<button type="button" class="btn btn-ghost" data-close>Cancel</button><button type="button" class="btn btn-primary" data-send>Send email</button>',
+    onMount(el, close) {
+      const form = el.querySelector('[data-mailform]');
+      const err = el.querySelector('[data-err]');
+      const btn = el.querySelector('[data-send]');
+      el.querySelector('[data-close]')?.addEventListener('click', () => close?.());
+      const send = async () => {
+        const to = form.to.value.trim();
+        if (!EMAIL_RE.test(to)) { err.textContent = 'Enter a valid e-mail address'; return; }
+        err.textContent = ''; btn.disabled = true; btn.textContent = 'Sending…';
+        try {
+          await api(`/api/v1/files/${encodeURIComponent(f.name)}/email`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ to, message: form.message.value.trim() || undefined }),
+          });
+          settings.update({ mailTo: to });
+          toast(`Report sent to ${to}`, 'success');
+          close?.();
+        } catch (e) { err.textContent = e.message; btn.disabled = false; btn.textContent = 'Send email'; }
+      };
+      btn.addEventListener('click', send);
+      form.addEventListener('submit', (e) => { e.preventDefault(); send(); });
+    },
+  });
+}
+
 function preview(f) {
-  if (f.type === 'xlsx') { toast('Excel files cannot be previewed here — use Save a copy', 'info'); return; }
+  if (f.type === 'xlsx') { toast('Excel files cannot be previewed here — use Email', 'info'); return; }
   modal({
     title: f.name,
     size: 'lg',
     body: f.type === 'pdf'
       ? `<iframe src="${url(f.name)}" title="${esc(f.name)}" style="width:100%;height:62vh;border:1px solid var(--border);border-radius:10px;background:#fff"></iframe>`
       : '<pre data-csv style="margin:0;max-height:62vh;overflow:auto;font:12.5px/1.5 var(--mono, monospace);white-space:pre">Loading…</pre>',
-    footer: `<a class="btn btn-primary" href="${url(f.name, true)}" download="${esc(f.name)}">${icon('download', { size: 18 })}Save a copy</a>`,
+    footer: `<button type="button" class="btn btn-primary" data-mail>${icon('mail', { size: 18 })}Email this file</button>`,
     async onMount(el) {
+      el.querySelector('[data-mail]')?.addEventListener('click', () => emailDialog(f));
       if (f.type !== 'csv') return;
       try {
         const txt = await (await fetch(url(f.name))).text();
         const lines = txt.replace(/^﻿/, '').split(/\r?\n/);
-        $('[data-csv]', el).textContent = lines.slice(0, 400).join('\n') + (lines.length > 400 ? `\n… (${lines.length - 400} more lines — save a copy to see everything)` : '');
+        $('[data-csv]', el).textContent = lines.slice(0, 400).join('\n') + (lines.length > 400 ? `\n… (${lines.length - 400} more lines — email the file to see everything)` : '');
       } catch { $('[data-csv]', el).textContent = 'Could not load the file.'; }
     },
   });
@@ -61,7 +101,7 @@ export default {
       const shown = files.filter((f) => (filter === 'all' || f.type === filter) && f.name.toLowerCase().includes(q.toLowerCase()));
       wrap.innerHTML = `
         <section class="card">
-          <div class="card-head"><div class="card-title">${icon('file', { size: 16 })}Downloaded reports</div><span class="subtle" style="font-size:12px">${files.length} file${files.length === 1 ? '' : 's'}</span></div>
+          <div class="card-head"><div class="card-title">${icon('file', { size: 16 })}Saved reports</div><span class="subtle" style="font-size:12px">${files.length} file${files.length === 1 ? '' : 's'}</span></div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
             <input type="search" data-q placeholder="Search file name" value="${esc(q)}" aria-label="Search files" style="flex:1;min-width:180px">
             <div class="seg" data-filter style="flex:none;white-space:nowrap">${[['all', 'All'], ['pdf', 'PDF'], ['xlsx', 'Excel'], ['csv', 'CSV']].map(([k, l]) => `<button type="button" data-f="${k}" class="${filter === k ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -72,11 +112,11 @@ export default {
               <span class="grow"><span class="label" style="word-break:break-all">${esc(f.name)}</span><span class="desc" style="display:block">${TYPE[f.type].label} · ${fmtSize(f.size)} · ${fmtWhen(f.modified)}</span></span>
               <span style="display:flex;gap:6px">
                 ${f.type === 'xlsx' ? '' : `<button class="btn btn-ghost btn-sm" data-act="view">View</button>`}
-                <a class="btn btn-ghost btn-sm" href="${url(f.name, true)}" download="${esc(f.name)}">${icon('download', { size: 16 })}Save</a>
+                <button class="btn btn-ghost btn-sm" data-act="mail">${icon('mail', { size: 16 })}Email</button>
                 <button class="icon-btn" data-act="del" aria-label="Delete ${esc(f.name)}">${icon('x', { size: 18 })}</button>
               </span>
             </div>`).join('')}</div>`
-          : `<p class="subtle" style="padding:18px 4px">${files.length ? 'No files match.' : 'No reports downloaded yet. Open Analytics → Download Report; every file you download is kept here.'}</p>`}
+          : `<p class="subtle" style="padding:18px 4px">${files.length ? 'No files match.' : 'No reports downloaded yet. Open Analytics → Download Report; every report you create is kept here, ready to email.'}</p>`}
           ${folder ? `<p class="form-note" style="margin-top:12px">Stored on this PC in: ${esc(folder)}</p>` : ''}
         </section>`;
       const search = $('[data-q]', wrap);
@@ -85,6 +125,7 @@ export default {
       wrap.querySelectorAll('.list-row').forEach((row) => {
         const f = files[Number(row.dataset.i)];
         row.querySelector('[data-act=view]')?.addEventListener('click', () => preview(f));
+        row.querySelector('[data-act=mail]')?.addEventListener('click', () => emailDialog(f));
         row.querySelector('[data-act=del]').addEventListener('click', async () => {
           if (!(await requestPin({ title: 'Delete file', message: `Enter PIN to delete ${f.name}`, context: 'Delete report file' }))) return;
           if (!(await confirmDialog({ title: 'Delete this file?', message: f.name, confirmLabel: 'Delete', danger: true }))) return;

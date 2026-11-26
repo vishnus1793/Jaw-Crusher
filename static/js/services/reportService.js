@@ -213,25 +213,17 @@ export function composeReport({ type = 'operational', analytics, audit = [], per
   return r;
 }
 
-/** Also keep a copy on the PC (shown on the Downloaded Files page). Failure never blocks the download. */
-function keepCopy(blob, name) {
+/** Reports are saved straight into the PC's report folder (no browser "Save As" dialog). */
+async function download(blob, name) {
+  let res;
   try {
-    fetch(`/api/v1/files?name=${encodeURIComponent(name)}`, { method: 'POST', body: blob, headers: { 'Content-Type': 'application/octet-stream' } })
-      .then((r) => { if (r.ok) document.dispatchEvent(new Event('cm:files')); })
-      .catch(() => {});
-  } catch { /* ignore */ }
-}
-
-function download(blob, name) {
-  keepCopy(blob, name);
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = name;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
+    res = await fetch(`/api/v1/files?name=${encodeURIComponent(name)}`, { method: 'POST', body: blob, headers: { 'Content-Type': 'application/octet-stream' } });
+  } catch { throw new Error('Could not reach the backend to save the report'); }
+  if (!res.ok) {
+    const d = await res.json().catch(() => ({}));
+    throw new Error(d.error || `Report could not be saved (HTTP ${res.status})`);
+  }
+  document.dispatchEvent(new Event('cm:files'));
 }
 
 /* ── CSV ── */
@@ -259,7 +251,7 @@ export function exportCSV(r) {
     r.trend.forEach((t) => lines.push([fmtDateTime(t.t), t.hz]));
   }
   const csv = `﻿${lines.map((l) => l.map(csvCell).join(',')).join('\r\n')}`;
-  download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${r.fileBase}.csv`);
+  return download(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${r.fileBase}.csv`);
 }
 
 /* ── Excel ── */
@@ -290,7 +282,7 @@ export async function exportExcel(r) {
   XLSX.utils.book_append_sheet(wb, trend, 'VFD Trend');
   }
   const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-  download(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${r.fileBase}.xlsx`);
+  return download(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${r.fileBase}.xlsx`);
 }
 
 /* ── PDF ── */
@@ -383,7 +375,7 @@ export async function exportPDF(r) {
     doc.text(`${APP.name} v${APP.version}`, M, H - 7);
     doc.text(`Page ${i} of ${pages}`, W - M, H - 7, { align: 'right' });
   }
-  download(doc.output('blob'), `${r.fileBase}.pdf`);
+  return download(doc.output('blob'), `${r.fileBase}.pdf`);
 }
 
 async function imageToDataURL(src) {

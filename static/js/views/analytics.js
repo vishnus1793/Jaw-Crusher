@@ -268,7 +268,7 @@ function openDownload({ type = reportType, auditOverride = null } = {}) {
         btn.textContent = 'Preparing…';
         try {
           await runExport(t, fmtSel, auditOverride);
-          toast(`${fmtSel === 'excel' ? 'Excel' : fmtSel.toUpperCase()} report downloaded`, 'success');
+          toast(`${fmtSel === 'excel' ? 'Excel' : fmtSel.toUpperCase()} report saved to Downloaded files`, 'success');
           done();
         } catch (e) {
           toast(e.message || 'Report could not be created', 'error');
@@ -321,7 +321,7 @@ async function renderReports(root, a) {
     btn.disabled = true;
     try {
       await runExport(reportType, reportFormat);
-      toast(`${reportFormat === 'excel' ? 'Excel' : reportFormat.toUpperCase()} report downloaded`, 'success');
+      toast(`${reportFormat === 'excel' ? 'Excel' : reportFormat.toUpperCase()} report saved to Downloaded files`, 'success');
     } catch (err) {
       toast(err.message || 'Report could not be created', 'error');
     }

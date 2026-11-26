@@ -157,7 +157,7 @@ applyTheme();
 installSettingsAudit();
 initPWA();
 // Load the saved settings from the database first (max 2.5 s), then show the first screen.
-Promise.race([settings.hydrate(), new Promise((r) => setTimeout(r, 2500))]).finally(() => {
+Promise.race([settings.hydrate(), new Promise((r) => setTimeout(r, 4000))]).finally(() => {
   if (displayMode()) showDisplay();
   else if (auth.user) enterApp(); else showLogin();
 });
