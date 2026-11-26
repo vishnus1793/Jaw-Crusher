@@ -33,7 +33,6 @@ export function renderShell(root) {
       </nav>
       <div class="side-foot">
         <button class="btn" data-install hidden>${icon('install', { size: 18 })}Install App</button>
-        <div class="side-src" data-src></div>
       </div>
     </aside>
     <div class="main">
@@ -49,7 +48,6 @@ export function renderShell(root) {
   const refreshInstall = () => root.querySelectorAll('[data-install]').forEach((b) => { b.hidden = !pwa.installAvailable; });
   pwa.onChange(refreshInstall);
   refreshInstall();
-  $('[data-src]', root).textContent = APP.dataSource === 'mock' ? 'Data source: Demo (mock)' : `Data source: ${APP.apiBase}`;
   updateAlertBadges();
   store.subscribe((_, path) => { if (path === 'alerts') updateAlertBadges(); });
 }

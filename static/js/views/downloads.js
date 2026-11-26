@@ -91,7 +91,10 @@ function emailDialog(f) {
           else if (!d.configured) setNet('off', 'Internet is on, but email is not set up on this PC (.env)', true);
           else if (!d.smtp) setNet('off', `Internet is on, but the mail server (${d.host}) is not reachable`, true);
           else { online = true; setNet('on', 'Internet connected — ready to send'); btn.disabled = false; }
-        } catch { setNet('off', 'Cannot reach the crusher backend', true); }
+        } catch (e) {
+          if (/404/.test(e.message)) setNet('off', 'Backend is outdated (no internet-check route). Copy the new main.py and restart the PC.', true);
+          else setNet('off', 'Cannot reach the crusher backend — restart the PC if this continues', true);
+        }
       };
       check();
       el.querySelector('[data-chips]')?.addEventListener('click', (e) => { const c = e.target.closest('[data-r]'); if (c) { form.to.value = c.dataset.r; err.textContent = ''; } });
