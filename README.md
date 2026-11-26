@@ -43,6 +43,3 @@ pytest
 ## License
 
 MIT
-"# Jaw-Crusher" 
-"# Jaw-Crusher" 
-"# Jaw-Crusher" 
