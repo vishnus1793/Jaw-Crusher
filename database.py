@@ -841,7 +841,11 @@ async def get_period_summary(from_date: str, to_date: str) -> dict:
         total_alerts = int(alert_row[0]) if alert_row else 0
 
         cur = await _db.execute("""
-            SELECT MAX(vfd_hz) AS peak_vfd, AVG(vfd_hz) AS avg_vfd
+            SELECT MAX(vfd_hz) AS peak_vfd, AVG(vfd_hz) AS avg_vfd,
+                   AVG(CASE WHEN machine_status = 'NORMAL' THEN vfd_hz END)
+                       AS avg_running_vfd,
+                   COUNT(CASE WHEN machine_status = 'NORMAL' THEN 1 END)
+                       AS running_vfd_samples
             FROM vfd_logs
             WHERE timestamp >= ? AND timestamp <= ?
               AND machine_status != 'STOPPED'
@@ -932,6 +936,11 @@ async def get_period_summary(from_date: str, to_date: str) -> dict:
             "total_alerts": total_alerts,
             "peak_vfd_hz": int(vfd_row.get("peak_vfd") or 0),
             "avg_vfd_hz": round(float(vfd_row.get("avg_vfd") or 0), 1),
+            "avg_running_vfd_hz": (
+                round(float(vfd_row["avg_running_vfd"]), 1)
+                if vfd_row.get("avg_running_vfd") is not None else None
+            ),
+            "running_vfd_samples": int(vfd_row.get("running_vfd_samples") or 0),
         }
     except Exception as e:
         log.error("get_period_summary error: %s", e)

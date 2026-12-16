@@ -1,6 +1,21 @@
 """Single source of truth for crusher OEE calculations."""
 
 
+def estimate_production_tonnes(
+    *,
+    run_secs: float,
+    ideal_tph: float,
+    average_running_hz: float,
+    reference_hz: float,
+) -> float | None:
+    """Estimate output from actual run time and the average operating rate."""
+    if run_secs <= 0 or ideal_tph <= 0 or reference_hz <= 0:
+        return None
+
+    rate_tph = ideal_tph * min(max(average_running_hz / reference_hz, 0.0), 1.0)
+    return rate_tph * run_secs / 3600.0
+
+
 def oee_metrics_payload(summary: dict) -> dict:
     """Build the shared, unit-explicit OEE response used by API consumers."""
     production_available = summary.get(
@@ -27,7 +42,11 @@ def oee_metrics_payload(summary: dict) -> dict:
         summary.get("availability_observed_secs", 0) or 0
     )
     availability_complete = summary.get(
-        "runtime_data_complete", summary.get("state_data_complete", False)
+        "runtime_data_complete",
+        summary.get(
+            "state_data_complete",
+            availability_basis == "planned_production_time",
+        ),
     )
 
     return {
@@ -136,6 +155,7 @@ def calculate_oee(
         production_data_available
         and theoretical_tonnes is not None
         and run_secs > 0
+        and availability_data_complete
     ):
         performance_raw = (
             total_tonnes / theoretical_tonnes
@@ -205,6 +225,8 @@ def calculate_oee(
         if not production_data_available
         else "Ideal crusher rate unavailable"
         if ideal_tph <= 0
+        else "Runtime data incomplete"
+        if not availability_data_complete
         else "No operating time"
         if run_secs <= 0
         else "Above ideal; validate rate"

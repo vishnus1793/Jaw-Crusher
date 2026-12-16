@@ -113,7 +113,7 @@ function markup() {
       <svg class="dsp-bar" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,66 34,26 300,26 350,3 650,3 700,26 966,26 1000,66 962,117 38,117"/></svg>
       <button type="button" class="dsp-stat" data-go="dashboard" aria-label="Runtime - open Dashboard"><span class="ic">${icon('clock', { size: 56, stroke: 1.6 })}</span><span><small>RUNTIME</small><b data-runtime>--</b></span></button>
       <i class="dsp-sep"></i>
-      <div class="dsp-stat"><span class="ic">${PILE}</span><span><small>PRODUCTION</small><b data-prod>--</b></span></div>
+      <div class="dsp-stat"><span class="ic">${PILE}</span><span><small data-prod-label>PRODUCTION</small><b data-prod>--</b></span></div>
       <i class="dsp-sep"></i>
       <div class="dsp-stat"><span class="ic">${PAUSE_ICON}</span><span><small>DOWNTIME</small><b data-down>--</b></span></div>
     </footer>
@@ -224,7 +224,10 @@ export function renderDisplay(root, { onOpen, onLogin }) {
       const a = await DataService.getAnalytics({ from: d, to: d, label: 'Today' });
       if (!rootEl) return;
       q('[data-runtime]').textContent = a.runtimeSec == null ? '--' : fmtShort(a.runtimeSec);
-      q('[data-prod]').textContent = a.outputT == null ? '--' : `${Math.round(a.outputT)} t`;
+      q('[data-prod-label]').textContent = a.productionEstimated ? 'EST. PRODUCTION' : 'PRODUCTION';
+      q('[data-prod]').textContent = a.outputT == null
+        ? '--'
+        : `${a.productionEstimated ? '~' : ''}${Math.round(a.outputT)} t`;
       q('[data-down]').textContent = a.downtimeSec == null ? '--' : fmtShort(a.downtimeSec);
     } catch { /* keep last values */ }
   };

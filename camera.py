@@ -131,36 +131,39 @@ class CrusherCamera:
         if not RTSP_URL:
             raise RuntimeError("RTSP_URL is empty. Set it in the backend .env file.")
 
-        # Low-latency RTSP profile for a wired local network. UDP avoids TCP
-        # head-of-line blocking when a packet is lost. Set RTSP_TRANSPORT=tcp
-        # in .env if UDP is blocked or produces visible packet-loss artifacts.
-        # Keep a small (non-zero) H.264 reorder/probe budget for reliable startup.
-        transport = os.environ.get("RTSP_TRANSPORT", "udp").strip().lower()
+        # Ensure .env is loaded in case this process didn't inherit it
+        try:
+            from dotenv import load_dotenv
+            load_dotenv()
+        except ImportError:
+            pass
+
+        transport = os.environ.get("RTSP_TRANSPORT", "tcp").strip().lower()
         if transport not in {"tcp", "udp"}:
-            log.warning("Invalid RTSP_TRANSPORT=%r; using udp", transport)
-            transport = "udp"
+            log.warning("Invalid RTSP_TRANSPORT=%r; using tcp", transport)
+            transport = "tcp"
 
         ffmpeg_options = [
             f"rtsp_transport;{transport}",
             "fflags;discardcorrupt",
             "flags;low_delay",
-            "max_delay;50000",          # 50 ms (was 250 ms)
-            "reorder_queue_size;4",     # was 16
-            "probesize;100000",         # was 500000
-            "analyzeduration;200000",   # was 1000000
-            "rw_timeout;3000000",
+            "max_delay;500000",          # 500 ms (handles 350ms Wi-Fi jitter spikes)
+            "reorder_queue_size;16",
+            "probesize;1000000",         # 1 MB (enough for 960x1280 H.264 SPS/PPS/IDR)
+            "analyzeduration;2000000",   # 2.0 s (waits for next H.264 keyframe)
+            "rw_timeout;10000000",       # 10.0 s I/O timeout
         ]
         os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "|".join(ffmpeg_options)
 
-        # Open/read timeouts should be passed while opening the FFmpeg capture.
         params = []
         if hasattr(cv2, "CAP_PROP_OPEN_TIMEOUT_MSEC"):
-            params.extend([cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 5000])
+            params.extend([cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 10000])
         if hasattr(cv2, "CAP_PROP_READ_TIMEOUT_MSEC"):
-            params.extend([cv2.CAP_PROP_READ_TIMEOUT_MSEC, 3000])
+            params.extend([cv2.CAP_PROP_READ_TIMEOUT_MSEC, 10000])
 
         log.info(
-            "Opening RTSP stream: transport=%s, stable low-delay H.264 options",
+            "Opening RTSP stream: url=%s, transport=%s",
+            RTSP_URL,
             transport,
         )
         try:
@@ -172,9 +175,9 @@ class CrusherCamera:
             cap.release()
             raise RuntimeError("OpenCV/FFmpeg could not open the RTSP stream")
 
-        # Best-effort hint; support depends on the OpenCV backend.
         cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
         return cap
+
 
     def get_latest_frame(self):
         cap = self.cap

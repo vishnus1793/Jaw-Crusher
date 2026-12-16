@@ -44,7 +44,7 @@ from database import (
     save_audit_record, get_audit_records, get_ideal_crusher_tph,
     save_oee_inputs, reset_oee_inputs,
 )
-from oee_calculator import oee_metrics_payload
+from oee_calculator import estimate_production_tonnes, oee_metrics_payload
 from reports import (
     build_shift_pdf, build_shift_csv,
     build_period_pdf, build_period_csv, build_period_excel,
@@ -1192,12 +1192,12 @@ async def pwa_analytics(
     peak_hz = round((summary.get("peak_vfd_hz", 0) or 0) * 50 / 1500, 1)
 
     # ── Estimated figures when no scale / full state telemetry is available ──────
-    # Production is derived from machine data: rated capacity x time-weighted VFD speed.
+    # Estimate only operating output: rated capacity x run time x running VFD rate.
     observed = summary.get("observed_secs", 0) or 0
     tonnage_actual = summary.get("tonnage_actual")
     prod_estimated = False
     avail_estimated = avail is None
-    perf_estimated = perf is None
+    perf_estimated = False
     ref_hz = 0.0
     try:
         ref_hz = float((_settings_read() or {}).get("freqEmpty") or 0) or float(os.environ.get("MAX_FREQ_HZ", "50"))
@@ -1206,14 +1206,37 @@ async def pwa_analytics(
     ideal_tph = summary.get("ideal_crusher_tph") or float(os.environ.get("IDEAL_TPH", "0") or 0)
     if avail is None and observed > 0:
         avail = round(min(100.0, run / observed * 100.0), 1)
-    if tonnage_actual is None and ideal_tph and ref_hz and observed > 0:
-        tonnage_actual = round(ideal_tph * (observed / 3600.0) * min(1.0, avg_hz / ref_hz), 1)
-        prod_estimated = True
-        production_available = True
-    if perf is None and ideal_tph and ref_hz and run > 0 and observed > 0:
-        perf = round(min(100.0, (avg_hz * observed) / (ref_hz * run) * 100.0), 1)
-    elif perf is None and ref_hz and run > 0 and observed > 0:
-        perf = round(min(100.0, (avg_hz * observed) / (ref_hz * run) * 100.0), 1)
+    running_vfd_samples = summary.get("running_vfd_samples", 0) or 0
+    avg_running_hz = (
+        float(summary["avg_running_vfd_hz"]) * 50 / 1500
+        if summary.get("avg_running_vfd_hz") is not None else None
+    )
+    if (
+        tonnage_actual is None
+        and ideal_tph > 0
+        and ref_hz > 0
+        and running_vfd_samples > 0
+        and avg_running_hz is not None
+    ):
+        tonnage_estimate = estimate_production_tonnes(
+            run_secs=run,
+            ideal_tph=ideal_tph,
+            average_running_hz=avg_running_hz,
+            reference_hz=ref_hz,
+        )
+        if tonnage_estimate is not None:
+            tonnage_actual = round(tonnage_estimate, 1)
+            prod_estimated = True
+            production_available = True
+    if (
+        perf is None
+        and avg_running_hz is not None
+        and ref_hz > 0
+        and run > 0
+        and running_vfd_samples > 0
+    ):
+        perf = round(min(100.0, avg_running_hz / ref_hz * 100.0), 1)
+        perf_estimated = True
     runtime_ok = bool(summary.get("runtime_data_available")) or observed > 0
     downtime_est = max(0, observed - run) if observed > 0 else None
 

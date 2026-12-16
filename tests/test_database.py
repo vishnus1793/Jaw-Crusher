@@ -151,6 +151,36 @@ async def test_period_summary_only_uses_production_events_in_selected_dates(db):
 
 
 @pytest.mark.asyncio
+async def test_period_summary_averages_vfd_speed_only_while_crusher_is_running(db):
+    now = datetime.now().replace(microsecond=0)
+    today = now.date().isoformat()
+    await db.executemany(
+        """
+        INSERT INTO vfd_logs (timestamp, vfd_hz, jaw_label, machine_status)
+        VALUES (?, ?, 'jaw filled', ?)
+        """,
+        [
+            (
+                (now - timedelta(seconds=2)).strftime("%Y-%m-%d %H:%M:%S"),
+                900,
+                "NORMAL",
+            ),
+            (
+                (now - timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S"),
+                1200,
+                "STONE STUCK",
+            ),
+            (now.strftime("%Y-%m-%d %H:%M:%S"), 1500, "STOPPED"),
+        ],
+    )
+
+    summary = await database.get_period_summary(today, today)
+
+    assert summary["avg_running_vfd_hz"] == 900
+    assert summary["running_vfd_samples"] == 1
+
+
+@pytest.mark.asyncio
 async def test_manual_oee_inputs_feed_period_summary(db):
     today = datetime.now().date().isoformat()
     await database.save_oee_inputs(

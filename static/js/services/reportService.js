@@ -61,8 +61,8 @@ export function buildReport(a) {
         ['Faults', String(a.stopEvents.filter((e) => e.type === 'FAULT').length)],
         ['Feeder runtime', a.feederRuntimeSec == null ? 'Data Required' : fmtDuration(a.feederRuntimeSec)],
         ['VFD runtime', a.vfdRuntimeSec == null ? 'Data Required' : fmtDuration(a.vfdRuntimeSec)],
-        ['Measured production', a.outputT == null ? 'Production data unavailable' : `${Math.round(a.outputT)} t`],
-        ['Average rate', Number.isFinite(a.avgTph) ? `${a.avgTph.toFixed(1)} t/h` : 'Not available'],
+        [a.productionEstimated ? 'Estimated production (drive speed)' : 'Measured production', a.outputT == null ? 'Production data unavailable' : `${Math.round(a.outputT)} t`],
+        [a.productionEstimated ? 'Estimated average rate' : 'Average rate', Number.isFinite(a.avgTph) ? `${a.avgTph.toFixed(1)} t/h` : 'Not available'],
       ],
     },
     {

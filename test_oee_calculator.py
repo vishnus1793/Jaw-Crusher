@@ -1,9 +1,33 @@
 import unittest
 
-from oee_calculator import calculate_oee, oee_metrics_payload
+from oee_calculator import (
+    calculate_oee,
+    estimate_production_tonnes,
+    oee_metrics_payload,
+)
 
 
 class OEECalculatorTests(unittest.TestCase):
+    def test_estimated_production_uses_runtime_and_operating_rate(self):
+        output = estimate_production_tonnes(
+            run_secs=4 * 3600,
+            ideal_tph=100,
+            average_running_hz=25,
+            reference_hz=50,
+        )
+        self.assertEqual(output, 200.0)
+
+    def test_estimated_production_is_unavailable_without_runtime_or_rate(self):
+        common = {
+            "ideal_tph": 100,
+            "average_running_hz": 50,
+            "reference_hz": 50,
+        }
+        self.assertIsNone(estimate_production_tonnes(run_secs=0, **common))
+        self.assertIsNone(estimate_production_tonnes(run_secs=3600, **{
+            **common, "reference_hz": 0,
+        }))
+
     def test_complete_oee_uses_standard_percent_formulas(self):
         result = calculate_oee(
             run_secs=240 * 60,
@@ -138,6 +162,7 @@ class OEECalculatorTests(unittest.TestCase):
         )
         self.assertEqual(result["availability_pct"], 40.0)
         self.assertIsNone(result["performance_pct"])
+        self.assertEqual(result["performance_status"], "Runtime data incomplete")
         self.assertEqual(result["availability_basis"], "observed_telemetry")
         self.assertIn("Observed telemetry only (2 min)", result["availability_status"])
         self.assertIsNone(result["oee_pct"])

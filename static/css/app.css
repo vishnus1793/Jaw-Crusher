@@ -441,6 +441,19 @@ button.list-row:hover, a.list-row:hover { background: var(--surface-2); }
 .vfd-meta span { color: var(--text-3); font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; font-size: 11px; align-self: center; }
 .vfd-meta strong { font-weight: 750; font-size: 14px; }
 
+.today-card { align-self: start; }
+.today-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.today-metric { padding: 10px 12px; border-radius: 12px; }
+.today-metric .metric-val { margin-top: 3px; }
+.today-metric .metric-sub { line-height: 1.35; }
+.today-oee { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.today-oee-head { margin-bottom: 8px; }
+.today-oee .oee-parts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; }
+.today-oee .oee-part { gap: 3px 8px; font-size: 12.5px; }
+.today-oee .oee-part .meter { height: 5px; }
+.today-oee .oee-part .form-note { font-size: 11.5px; line-height: 1.35; }
+.today-oee .oee-input summary { padding: 9px 12px; font-size: 12.5px; }
+
 .feed-thumb { position: relative; border-radius: 12px; overflow: hidden; aspect-ratio: 16 / 10; background: #1a2232; }
 .feed-thumb svg { width: 100%; height: 100%; display: block; }
 .feed-osd { position: absolute; left: 8px; top: 8px; display: flex; gap: 6px; }
@@ -575,6 +588,11 @@ details.demo .demo-body { padding: 14px 16px; }
   .huge-value { font-size: 40px; }
   .status-value { font-size: 21px; }
   .form-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .today-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .today-metric:last-child { grid-column: 1 / -1; }
+  .today-oee .oee-parts { grid-template-columns: 1fr; }
 }
 @media (max-width: 359px) {
   .grid-2:not(.keep) { grid-template-columns: 1fr; }

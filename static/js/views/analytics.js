@@ -117,7 +117,7 @@ function renderData(root, a) {
         ${metric('layers', 'Feeder runtime', a.feederRuntimeSec == null ? '—' : fmtDuration(a.feederRuntimeSec))}
         ${metric('zap', 'VFD runtime', a.vfdRuntimeSec == null ? '—' : fmtDuration(a.vfdRuntimeSec))}
         ${metric('truck', 'Throughput', a.outputT == null ? '—' : `${Math.round(a.outputT).toLocaleString('en-IN')}<small>t</small>`, a.productionEstimated && a.outputT != null ? 'Estimated from drive speed' : a.outputT == null ? 'Production data unavailable' : 'Measured production')}
-        ${metric('gauge', 'Average rate', Number.isFinite(a.avgTph) ? `${a.avgTph.toFixed(0)}<small>t/h</small>` : '—', Number.isFinite(a.avgTph) ? 'Measured output while running' : 'Production or runtime data unavailable')}
+        ${metric('gauge', 'Average rate', Number.isFinite(a.avgTph) ? `${a.avgTph.toFixed(0)}<small>t/h</small>` : '—', Number.isFinite(a.avgTph) ? a.productionEstimated ? 'Estimated from drive speed while running' : 'Measured output while running' : 'Production or runtime data unavailable')}
       </div>
     </section>
 
@@ -302,7 +302,7 @@ async function renderReports(root, a) {
           <div class="kv"><span>Dates</span><strong>${esc(periodSpan(p))}</strong></div>
           <div class="kv"><span>Crusher runtime</span><strong>${a.runtimeSec == null ? '—' : fmtDuration(a.runtimeSec)}</strong></div>
           <div class="kv"><span>Downtime</span><strong>${a.downtimeSec == null ? '—' : fmtDuration(a.downtimeSec)}</strong></div>
-          <div class="kv"><span>Throughput</span><strong>${a.outputT == null ? 'Production data unavailable' : `${Math.round(a.outputT)} t`}</strong></div>
+          <div class="kv"><span>${a.productionEstimated ? 'Estimated production' : 'Production'}</span><strong>${a.outputT == null ? 'Production data unavailable' : `${Math.round(a.outputT)} t`}</strong></div>
           <div class="kv"><span>Manual overrides</span><strong>${a.vfd.manualPeriods.length}</strong></div>
           <div class="kv"><span>Availability${a.oee.availabilityBasis === 'observed_telemetry' ? ' (observed window)' : ''}</span><strong>${oeeReportValue(a.oee.availability, a.oee.availabilityStatus)}</strong></div>
           <div class="kv"><span>Audit records</span><strong>${records.length}</strong></div>

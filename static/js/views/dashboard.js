@@ -182,27 +182,27 @@ async function loadToday(root) {
     if (!el) return;
 
     setHTML(el, `
-      <div class="grid-4" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
-        <div class="metric">
+      <div class="today-metrics">
+        <div class="metric today-metric">
           <div class="eyebrow">${icon('clock', { size: 14 })}Runtime</div>
           <div class="metric-val">${a.runtimeSec == null ? '—' : fmtDuration(a.runtimeSec)}</div>
           <div class="metric-sub">${a.runtimeSec == null ? 'Data Required' : a.oee.availabilityBasis === 'observed_telemetry' ? 'Observed telemetry only' : 'Crusher running'}</div>
         </div>
 
-        <div class="metric">
+        <div class="metric today-metric">
           <div class="eyebrow">${icon('power', { size: 14 })}Downtime</div>
           <div class="metric-val">${a.downtimeSec == null ? '—' : fmtDuration(a.downtimeSec)}</div>
           <div class="metric-sub">${a.downtimeSec == null ? 'Data Required' : a.oee.availabilityBasis === 'observed_telemetry' ? 'Observed telemetry only' : `${a.stopEvents.length} stop${a.stopEvents.length === 1 ? '' : 's'}`}</div>
         </div>
 
-        <div class="metric">
+        <div class="metric today-metric">
           <div class="eyebrow">${icon('truck', { size: 14 })}Production</div>
           <div class="metric-val">${a.outputT == null ? '—' : `${Math.round(a.outputT)}<small>t</small>`}</div>
           <div class="metric-sub">${a.outputT == null ? 'Production data unavailable' : a.productionEstimated ? `Estimated from drive speed${Number.isFinite(a.avgTph) ? ` · ${a.avgTph.toFixed(0)} t/h` : ''}` : Number.isFinite(a.avgTph) ? `${a.avgTph.toFixed(0)} t/h average` : 'Operating-time data unavailable'}</div>
         </div>
       </div>
-      <div style="border-top:1px solid var(--border);margin-top:12px;padding-top:12px">
-        <div class="card-head"><div class="card-title">${icon('gauge', { size: 16 })}Availability &amp; Performance</div></div>
+      <div class="today-oee">
+        <div class="card-head today-oee-head"><div class="card-title">${icon('gauge', { size: 16 })}Availability &amp; Performance</div></div>
         ${oeeMetricsHTML(a.oee)}
         ${oeeInputHTML({ idealTph: a.idealTph, date: today })}
       </div>
@@ -278,7 +278,7 @@ export default {
           <div data-vfd></div>
         </section>
 
-        <section class="card d-7 t-full l-full" aria-label="Today">
+        <section class="card today-card d-7 t-full l-full" aria-label="Today">
           <div class="card-head">
             <div class="card-title">
               ${icon('calendar', { size: 16 })}
