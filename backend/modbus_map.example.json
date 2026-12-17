@@ -1,0 +1,8 @@
+{
+  "_note": "Copy to modbus_map.json and put YOUR PLC register addresses. address is zero-based. words: 2 = 32-bit, high word first. table: holding (default) or input.",
+  "running": { "address": 0 },
+  "hz": { "address": 1, "scale": 0.1 },
+  "amps": { "address": 2, "scale": 0.1 },
+  "auto": { "address": 3 },
+  "tonnes_total": { "address": 4, "words": 2, "scale": 0.1 }
+}
