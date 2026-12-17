@@ -8,7 +8,7 @@
 #>
 param(
     [int]$Minutes = 10,
-    [string]$Root = "C:\Crusher\Jaw-Crusher-Monitor"
+    [string]$Root = "C:\Jaw-Crusher-Monitor"
 )
 
 $py       = Join-Path $Root "venv\Scripts\pythonw.exe"

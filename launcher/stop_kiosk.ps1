@@ -2,9 +2,9 @@
   Stop the kiosk (temporary or normal) cleanly. Run in PowerShell:
       .\stop_kiosk.ps1
   Works from any folder:
-      powershell -ExecutionPolicy Bypass -File C:\Crusher\Jaw-Crusher-Monitor\launcher\stop_kiosk.ps1
+      powershell -ExecutionPolicy Bypass -File C:\Jaw-Crusher-Monitor\launcher\stop_kiosk.ps1
 #>
-param([string]$Root = "C:\Crusher\Jaw-Crusher-Monitor")
+param([string]$Root = "C:\Jaw-Crusher-Monitor")
 
 $flag = Join-Path $Root "maintenance.flag"
 

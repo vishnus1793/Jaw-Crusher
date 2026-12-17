@@ -8,10 +8,10 @@
   "logo_vendor": "assets/nithil_logo.png",
   "mode": "web",
   "backend_cmd": [
-    "C:\\Crusher\\Jaw-Crusher-Monitor\\venv\\Scripts\\python.exe",
+    "C:\\Jaw-Crusher-Monitor\\venv\\Scripts\\python.exe",
     "start.py"
   ],
-  "backend_cwd": "C:\\Crusher\\Jaw-Crusher-Monitor",
+  "backend_cwd": "C:\\Jaw-Crusher-Monitor",
   "health_url": "http://127.0.0.1:8000/health",
   "app_url": "http://127.0.0.1:8000/?osk=1&display=1",
   "browser_candidates": [
