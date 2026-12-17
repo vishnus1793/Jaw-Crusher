@@ -34,7 +34,7 @@ for name in ("logs", "browser_profile"):
     ok, e = write_test(ROOT / name)
     say(ok, f"can write {name}", e)
 
-for rel in ("main.py", ".env", "weights/best.pt", "launcher/config.json", "launcher/launcher.py"):
+for rel in ("start.py", ".env", "weights/best.pt", "launcher/config.json", "launcher/launcher.py"):
     p = ROOT / rel
     try:
         with open(p, "rb") as f:

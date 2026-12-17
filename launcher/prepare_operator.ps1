@@ -89,5 +89,5 @@ if (Test-Path $stray) { Warn "stray DB file from the wrong path exists: $stray (
 
 Write-Host ""
 Write-Host "Done. Quick backend test (Ctrl+C to stop):" -ForegroundColor Cyan
-Write-Host "   cd $Root ; .\venv\Scripts\python.exe main.py" -ForegroundColor Cyan
+Write-Host "   cd $Root ; .\venv\Scripts\python.exe start.py" -ForegroundColor Cyan
 Write-Host "Then restart the PC." -ForegroundColor Cyan

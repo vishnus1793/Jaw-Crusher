@@ -9,7 +9,7 @@
   "mode": "web",
   "backend_cmd": [
     "C:\\Crusher\\Jaw-Crusher-Monitor\\venv\\Scripts\\python.exe",
-    "main.py"
+    "start.py"
   ],
   "backend_cwd": "C:\\Crusher\\Jaw-Crusher-Monitor",
   "health_url": "http://127.0.0.1:8000/health",
