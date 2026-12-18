@@ -1,14 +1,14 @@
 <#
   Jaw Crusher kiosk - complete setup from scratch (safe to run again).
 
-  Before running, copy the project to C:\Jaw-Crusher-Monitor :
+  Before running, copy the project to C:\Crusher\Jaw-Crusher-Monitor :
       start.py, requirements.txt, .env, weights\best.pt
       launcher\launcher.py, config.json, operator_probe.py, this file
       launcher\assets\splash_bg.png, kbm_logo.png, nithil_logo.png
 
   Run in an ADMINISTRATOR PowerShell, signed in as Admin, with internet:
       Set-ExecutionPolicy -Scope Process Bypass -Force
-      cd C:\Jaw-Crusher-Monitor\launcher
+      cd C:\Crusher\Jaw-Crusher-Monitor\launcher
       .\setup_kiosk.ps1
 
   Options:
@@ -18,7 +18,7 @@
 #>
 #requires -RunAsAdministrator
 param(
-    [string]$Root = "C:\Jaw-Crusher-Monitor",
+    [string]$Root = "C:\Crusher\Jaw-Crusher-Monitor",
     [string]$TorchIndexUrl = "",
     [switch]$RecreateVenv,
     [switch]$Undo
@@ -100,11 +100,11 @@ if ($Undo) {
 
 # ---------------------------------------------------------------- 1
 Step "1. Check project files"
-foreach ($rel in "start.py", "requirements.txt", "launcher\launcher.py") {
+foreach ($rel in "start.py", "main.py", "requirements.txt", "launcher\launcher.py", "backend\cloud_sync.py", "backend\cloud_sender.py") {
     if (-not (Test-Path (Join-Path $Root $rel))) { Fail "missing $Root\$rel" }
     Ok $rel
 }
-foreach ($rel in ".env", "weights\best.pt", "launcher\assets\splash_bg.png",
+foreach ($rel in ".env", "backend\.env", "weights\best.pt", "launcher\assets\splash_bg.png",
                  "launcher\assets\kbm_logo.png", "launcher\assets\nithil_logo.png") {
     if (Test-Path (Join-Path $Root $rel)) { Ok $rel } else { Warn "missing $Root\$rel" }
 }
@@ -163,13 +163,21 @@ Run $venvPy @("-m", "pip", "install", "-r", (Join-Path $Root "requirements.txt")
 Run $venvPy @("-m", "pip", "install", "pillow", "pyserial")
 Ok "packages installed"
 
-# ---------------------------------------------------------------- 4
-Step "4. $User account"
-$p1 = Read-Host "Password for '$User' (not empty)" -AsSecureString
-$p2 = Read-Host "Type it again" -AsSecureString
-$plain = Plain $p1
-if (-not $plain -or $plain -cne (Plain $p2)) { Fail "empty or not matching. Run again." }
+do {
+    $p1 = Read-Host "Password for '$User' (not empty)" -AsSecureString
+    $p2 = Read-Host "Type it again" -AsSecureString
 
+    $plain = [System.Net.NetworkCredential]::new("", $p1).Password
+    $confirm = [System.Net.NetworkCredential]::new("", $p2).Password
+
+    $valid = ($p1.Length -gt 0) -and ($plain -ceq $confirm)
+
+    if (-not $valid) {
+        Write-Host "Password empty or not matching. Try again." -ForegroundColor Yellow
+    }
+} until ($valid)
+
+Remove-Variable confirm
 if (Get-LocalUser -Name $User -ErrorAction SilentlyContinue) {
     Set-LocalUser -Name $User -Password $p1 -PasswordNeverExpires $true
     Enable-LocalUser -Name $User

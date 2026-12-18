@@ -1,27 +1,31 @@
 {
-  "kiosk_user": "Operator",
-  "welcome_line": "Welcome Kannan Blue Metals",
-  "subtitle": "Jaw Crusher AI Monitoring System",
-  "powered_line": "Software powered by Nithil Innovation",
-  "splash_image": "assets/splash_bg.png",
-  "logo_company": "assets/kbm_logo.png",
-  "logo_vendor": "assets/nithil_logo.png",
-  "mode": "web",
-  "backend_cmd": [
-    "C:\\Jaw-Crusher-Monitor\\venv\\Scripts\\python.exe",
-    "start.py"
-  ],
-  "backend_cwd": "C:\\Jaw-Crusher-Monitor",
-  "health_url": "http://127.0.0.1:8000/health",
-  "app_url": "http://127.0.0.1:8000/?osk=1&display=1",
-  "browser_candidates": [
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
-  ],
-  "min_splash_seconds": 6,
-  "slow_start_seconds": 90,
-  "restart_delay_seconds": 5,
-  "lock_port": 47123,
-  "start_anyway_after_seconds": 45
+    "kiosk_user": "Operator",
+    "welcome_line": "Welcome Kannan Blue Metals",
+    "subtitle": "Jaw Crusher AI Monitoring System",
+    "powered_line": "Software powered by Nithil Innovation",
+    "splash_image": "assets/splash_bg.png",
+    "logo_company": "assets/kbm_logo.png",
+    "logo_vendor": "assets/nithil_logo.png",
+    "mode": "web",
+    "backend_cmd": [
+        "C:\\Crusher\\Jaw-Crusher-Monitor\\venv\\Scripts\\python.exe",
+        "start.py"
+    ],
+    "backend_cwd": "C:\\Crusher\\Jaw-Crusher-Monitor",
+    "health_url": "http://127.0.0.1:8000/health",
+    "app_url": "http://127.0.0.1:8000/?osk=1&display=1",
+    "browser_candidates": [
+        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+    ],
+    "min_splash_seconds": 6,
+    "slow_start_seconds": 90,
+    "restart_delay_seconds": 5,
+    "lock_port": 47123,
+    "start_anyway_after_seconds": 120,
+    "app_window_title": "Crusher Monitor",
+    "camera_wait_seconds": 15,
+    "window_timeout_seconds": 40,
+    "max_splash_seconds": 150
 }

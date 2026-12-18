@@ -4,7 +4,7 @@ Kannan Blue Metals | Software powered by Nithil Innovation
 
 What it does (in order):
   1. Shows a full-screen branded splash (instead of the Windows desktop).
-  2. Starts the Python backend in the background.
+  2. Starts start.py in the background (FastAPI + Cloud Sync + Cloud Sender, all together).
   3. Waits until the backend answers, then opens the app full-screen (kiosk).
   4. Keeps watching: if the backend or the screen closes/crashes, it restarts it.
 
@@ -87,6 +87,8 @@ def startup_report():
     log.info("python=%s  root=%s  logs=%s", sys.executable, ROOT, LOG_DIR)
     exe = (CFG.get("backend_cmd") or [""])[0]
     log.info("backend exe exists=%s  cwd exists=%s", os.path.exists(exe), os.path.isdir(CFG.get("backend_cwd") or "."))
+    for rel in ("start.py", "backend/cloud_sync.py", "backend/cloud_sender.py"):
+        log.info("%s exists=%s", rel, (ROOT / rel).exists())
     log.info("browser=%s", find_browser())
     for name in ("browser_profile",):
         d = ROOT / name
@@ -144,6 +146,67 @@ def healthy(url):
         return True
     except Exception:
         return False
+
+
+def get_health(url):
+    """None if nothing answers; otherwise the /health JSON as a dict ({} if it is not JSON)."""
+    if not url:
+        return {}
+    try:
+        with urllib.request.urlopen(url, timeout=1.5) as r:
+            try:
+                d = json.loads(r.read().decode("utf-8", "replace"))
+                return d if isinstance(d, dict) else {}
+            except Exception:
+                return {}
+    except urllib.error.HTTPError:
+        return {}
+    except Exception:
+        return None
+
+
+def window_visible(title_part):
+    """True when a visible window with this text in its title exists (Windows only).
+    The app page sets its title when it has loaded, so this means 'the app is on screen'."""
+    if not IS_WIN or not title_part:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        found = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def cb(hwnd, _lp):
+            if user32.IsWindowVisible(hwnd):
+                n = user32.GetWindowTextLengthW(hwnd)
+                if n:
+                    buf = ctypes.create_unicode_buffer(n + 1)
+                    user32.GetWindowTextW(hwnd, buf, n + 1)
+                    if title_part.lower() in buf.value.lower():
+                        found.append(hwnd)
+                        return False
+            return True
+
+        user32.EnumWindows(cb, 0)
+        return bool(found)
+    except Exception:
+        return False
+
+
+def kill_kiosk_browser():
+    """Close every Edge/Chrome that uses the kiosk profile (the first process may hand over to
+    another one and exit, so killing only our own pid is not enough)."""
+    if not IS_WIN:
+        return
+    ps = ("Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'msedge.exe' -or $_.Name -eq 'chrome.exe') "
+          "-and $_.CommandLine -like '*browser_profile*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                       capture_output=True, creationflags=NO_WINDOW, timeout=20)
+    except Exception:
+        log.exception("could not close kiosk browser")
 
 
 class Proc:
@@ -242,6 +305,10 @@ class Kiosk:
         self.browser_up_since = None
         self.opened_unhealthy = False
         self.t0 = time.time()
+        self.title = CFG.get("app_window_title", "Crusher Monitor")
+        self.health = None          # last /health answer (dict) or None
+        self.healthy_since = None   # when /health first answered
+        self.window_since = None    # when the app window first showed on screen
         # If something already answers on the health URL (an old backend left running), do not
         # start a second one - it could never bind the port and would restart in a loop.
         self.external = bool(CFG.get("health_url")) and healthy(CFG.get("health_url"))
@@ -270,6 +337,36 @@ class Kiosk:
             "--disable-features=Translate",
         ]
 
+    def _poll(self):
+        """Refresh what we know: backend answer, camera state, is the app window on screen."""
+        self.health = get_health(CFG.get("health_url"))
+        if self.health is not None and self.healthy_since is None:
+            self.healthy_since = time.time()
+            log.info("Backend answers /health: %s", self.health)
+        if self.web:
+            up = window_visible(self.title) if IS_WIN else (self.browser is not None and self.browser.alive())
+            if up and self.window_since is None:
+                self.window_since = time.time()
+                log.info("App window is on screen")
+            elif not up:
+                self.window_since = None
+
+    def camera_live(self):
+        return bool(self.health) and str(self.health.get("camera", "")).lower() == "live"
+
+    def stage(self):
+        """(progress 0..1 target, status text) for the splash."""
+        el = time.time() - self.t0
+        if self.window_since is not None:
+            return 1.0, "Ready"
+        if self.browser is not None and self.browser.last_start:
+            return 0.92, "Opening dashboard..."
+        if self.health is not None:
+            return (0.85, "Camera connected") if self.camera_live() else (0.70, "Connecting to camera...")
+        # backend still starting: creep from 5% to 55% (never reaches the next stage by itself)
+        creep = 0.05 + 0.50 * (1 - 2.718 ** (-el / 25.0))
+        return creep, ("Loading AI model..." if el > 4 else "Starting services...")
+
     def supervise(self):
         """One watchdog pass. Returns 'maintenance' if the maintenance flag is present."""
         if (ROOT / "maintenance.flag").exists():
@@ -280,8 +377,10 @@ class Kiosk:
             self.shutdown()
             return "maintenance"
 
+        self._poll()
+
         if not self.backend.alive() and time.time() - self.backend.last_start >= self.delay:
-            if self.external and healthy(CFG.get("health_url")):
+            if self.external and self.health is not None:
                 pass  # the already-running backend is fine
             else:
                 self.external = False
@@ -289,20 +388,27 @@ class Kiosk:
                 self.backend.start()
 
         if self.web:
-            alive = self.browser is not None and self.browser.alive()
+            proc_alive = self.browser is not None and self.browser.alive()
+            # Edge may hand the window to another process and exit: a visible window counts as alive.
+            alive = proc_alive or self.window_since is not None
             if not alive:
                 self.browser_up_since = None
                 due = self.browser is None or time.time() - self.browser.last_start >= self.delay
                 if due:
-                    ok = healthy(CFG.get("health_url"))
-                    # Do not wait forever: open the screen anyway after N seconds,
-                    # even if the backend has errors / is slow.
-                    force = time.time() - self.t0 >= float(CFG.get("start_anyway_after_seconds", 45))
-                    if ok or force:
+                    el = time.time() - self.t0
+                    ok = self.health is not None
+                    # Open the app when the backend answered AND the camera is live, or the camera
+                    # had camera_wait_seconds to connect. Never wait forever.
+                    waited = self.healthy_since is not None and \
+                        time.time() - self.healthy_since >= float(CFG.get("camera_wait_seconds", 15))
+                    force = el >= float(CFG.get("start_anyway_after_seconds", 120))
+                    if (ok and (self.camera_live() or waited)) or force:
                         cmd = self._browser_cmd()
                         if cmd:
                             if self.browser is None:
                                 self.browser = Proc("browser", cmd)
+                            else:
+                                kill_kiosk_browser()  # no half-open leftovers
                             self.browser.start()
                             self.browser_up_since = time.time()
                             self.opened_unhealthy = not ok
@@ -312,21 +418,25 @@ class Kiosk:
                 if self.browser_up_since is None:
                     self.browser_up_since = time.time()
                 # Screen was opened before the backend was ready: reload it once the backend answers.
-                if self.opened_unhealthy and healthy(CFG.get("health_url")):
+                if self.opened_unhealthy and self.health is not None:
                     log.info("Backend is ready now - reopening the screen")
                     self.opened_unhealthy = False
                     self.browser.stop()
+                    kill_kiosk_browser()
+                # Browser process is up but the page never showed (blank/crashed): start it again.
+                elif (IS_WIN and self.window_since is None and self.browser_up_since is not None
+                      and time.time() - self.browser_up_since > float(CFG.get("window_timeout_seconds", 40))):
+                    log.warning("Browser running but no app window - restarting the browser")
+                    self.browser.stop()
+                    kill_kiosk_browser()
+                    self.browser_up_since = None
         return None
 
     def ui_ready(self):
+        """True when the operator can see the app: the page is on screen (and stayed there 2 s)."""
         if self.web:
-            return (
-                self.browser is not None
-                and self.browser.alive()
-                and self.browser_up_since is not None
-                and time.time() - self.browser_up_since >= 3
-            )
-        return self.backend.alive() and healthy(CFG.get("health_url"))
+            return self.window_since is not None and time.time() - self.window_since >= 2
+        return self.backend.alive() and self.health is not None
 
     def shutdown(self):
         if self.browser:
@@ -363,6 +473,8 @@ class Splash:
         r.protocol("WM_DELETE_WINDOW", lambda: None)  # cannot be closed by the operator
         self._imgs = []
         self.mode = "text"
+        self._target = 0.0   # where the bar should be (0..1)
+        self._shown = 0.0    # where it is now (eased towards the target)
 
         rel = CFG.get("splash_image")
         if rel and (BASE / rel).exists():
@@ -401,12 +513,9 @@ class Splash:
         cx, cy = ox + ref["bar_cx"] * scale, oy + ref["bar_cy"] * scale
         half, bh = ref["bar_w"] * scale / 2, ref["bar_h"] * scale / 2
         self._tl, self._tr = cx - half, cx + half
-        self._cw = (self._tr - self._tl) * 0.35
         c.create_rectangle(self._tl, cy - bh, self._tr, cy + bh, fill="#e2e2e2", width=0)
-        self._chunk = c.create_rectangle(self._tl, cy - bh, self._tl + self._cw, cy + bh,
-                                         fill="#f5a800", width=0)
+        self._chunk = c.create_rectangle(self._tl, cy - bh, self._tl, cy + bh, fill="#f5a800", width=0)
         self._cy, self._bh = cy, bh
-        self._x, self._dir = 0.0, max(3.0, (self._tr - self._tl) / 110)
         self._status_id = c.create_text(cx, oy + ref["status_y"] * scale, text="Starting system...",
                                         fill="#333333", font=("Segoe UI", -max(14, int(26 * scale))))
 
@@ -423,8 +532,7 @@ class Splash:
 
         self.bar = tk.Canvas(center, width=520, height=6, bg=self.TRACK, highlightthickness=0)
         self.bar.pack(pady=(36, 10))
-        self._chunk = self.bar.create_rectangle(0, 0, 120, 6, fill=self.ACCENT, width=0)
-        self._x, self._dir = 0, 8
+        self._chunk = self.bar.create_rectangle(0, 0, 0, 6, fill=self.ACCENT, width=0)
         self.status = tk.Label(center, text="Starting...", font=("Segoe UI", 13),
                                fg=self.MUTED, bg=self.BG)
         self.status.pack()
@@ -458,20 +566,20 @@ class Splash:
 
     # ---- animation / status
     def _animate(self):
+        # glide towards the target; never move backwards, so the bar always flows forward
+        self._shown += max(0.0, self._target - self._shown) * 0.06
+        if self._target - self._shown < 0.0005:
+            self._shown = max(self._shown, self._target)
+        p = min(1.0, self._shown)
         if self.mode == "image":
-            span = (self._tr - self._tl) - self._cw
-            self._x += self._dir
-            if self._x <= 0 or self._x >= span:
-                self._dir = -self._dir
-                self._x = min(max(self._x, 0), span)
-            x = self._tl + self._x
-            self.canvas.coords(self._chunk, x, self._cy - self._bh, x + self._cw, self._cy + self._bh)
+            x = self._tl + (self._tr - self._tl) * p
+            self.canvas.coords(self._chunk, self._tl, self._cy - self._bh, x, self._cy + self._bh)
         else:
-            self._x += self._dir
-            if self._x <= 0 or self._x >= 400:
-                self._dir = -self._dir
-            self.bar.coords(self._chunk, self._x, 0, self._x + 120, 6)
+            self.bar.coords(self._chunk, 0, 0, 520 * p, 6)
         self.root.after(20, self._animate)
+
+    def set_progress(self, p):
+        self._target = max(self._target, min(1.0, p))
 
     def set_status(self, text):
         if self.mode == "image":
@@ -479,8 +587,28 @@ class Splash:
         else:
             self.status.config(text=text)
 
-    def close(self):
-        self.root.destroy()
+    def close(self, fade_ms=500):
+        """Fade out, so the app appears smoothly instead of the splash disappearing at once."""
+        try:
+            steps = max(1, fade_ms // 25)
+
+            def step(i=0):
+                try:
+                    if i >= steps:
+                        self.root.destroy()
+                        return
+                    self.root.attributes("-alpha", max(0.0, 1.0 - (i + 1) / steps))
+                    self.root.after(25, lambda: step(i + 1))
+                except Exception:
+                    try:
+                        self.root.destroy()
+                    except Exception:
+                        pass
+
+            self._target = 1.0
+            step()
+        except Exception:
+            self.root.destroy()
 
 
 # --------------------------------------------------------------------------- main
@@ -523,19 +651,25 @@ def run():
                 return
             time.sleep(2)
 
+    max_s = float(CFG.get("max_splash_seconds", 150))
+
     def tick():
         if kiosk.supervise() == "maintenance":
             result["maintenance"] = True
-            splash.close()
+            splash.close(0)
             return
         elapsed = time.time() - kiosk.t0
-        if elapsed > slow_s:
-            splash.set_status("Taking longer than usual... please wait")
-        elif elapsed > 3:
-            splash.set_status("Loading AI model and connecting to camera...")
-        else:
-            splash.set_status("Starting system...")
+        progress, text = kiosk.stage()
+        if elapsed > slow_s and kiosk.window_since is None:
+            text = "Taking longer than usual... please wait"
+        splash.set_progress(progress)
+        splash.set_status(text)
         if elapsed >= min_s and kiosk.ui_ready():
+            log.info("App is on screen - closing splash")
+            splash.close()
+            return
+        if elapsed >= max_s:  # never keep the operator behind the splash for ever
+            log.warning("Splash timeout (%ss) - closing splash although the app is not on screen", max_s)
             splash.close()
             return
         splash.root.after(1000, tick)
