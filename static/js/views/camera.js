@@ -9,11 +9,14 @@
 import { icon } from '../ui/icons.js';
 import { $, toast } from '../ui/components.js';
 import { setHTML } from '../ui/widgets.js';
-import { fmtDate, fmtTimeSec } from '../core/format.js';
+import { settings } from '../core/settings.js';
+import { fmtDate, fmtTimeSec, esc } from '../core/format.js';
 
 const API_BASE = (window.CRUSHER_API_BASE || '').replace(/\/$/, '');
 const CAMERA_NAME = 'Crusher Feeder Camera';
-const CAMERA_LOCATION = 'Kannan Blue Metals';
+/* Company / site come from Profile > Company (never hard-coded). */
+const profileCompany = () => String(settings.get('companyName') || '').trim() || 'Crusher Plant';
+const profileLocation = () => String(settings.get('plantName') || '').trim() || profileCompany();
 
 let activeRoot = null;
 let clockTimer = null;
@@ -1138,12 +1141,10 @@ export default {
 
             <div class="cam-osd-bl">
               <strong>
-                ${CAMERA_LOCATION} — ${CAMERA_NAME}
+                ${esc(profileCompany())} — ${CAMERA_NAME}
               </strong>
 
-              <span>
-                RTSP via backend · WebRTC preferred, MJPEG fallback
-              </span>
+
             </div>
 
             <div
@@ -1205,7 +1206,7 @@ export default {
 
             <div class="kv">
               <span>Location</span>
-              <strong>${CAMERA_LOCATION}</strong>
+              <strong data-cam-location>${esc(profileLocation())}</strong>
             </div>
 
             <div class="kv">
@@ -1240,42 +1241,11 @@ export default {
               <strong data-ai-confidence>—</strong>
             </div>
 
-            <p
-              class="subtle"
-              data-camera-message
-              style="font-size:12px;margin-top:10px"
-            >
-              Stream transport: WebRTC preferred · MJPEG fallback
-            </p>
+
 
           </section>
 
-          <!-- CONNECTION INFORMATION -->
 
-          <section class="card camera-connection-card">
-
-            <div class="card-head">
-              <div class="card-title">
-                ${icon('activity', { size: 16 })}
-                Stream connection
-              </div>
-            </div>
-
-            <p
-              class="subtle"
-              data-stream-message
-            >
-              Connecting to the live camera stream…
-            </p>
-
-            <small class="subtle">
-              RTSP is received by the backend and delivered
-              through WebRTC when available, with MJPEG fallback.
-              YOLO inference runs separately.
-              Camera credentials remain server-side.
-            </small>
-
-          </section>
 
         </div>
 
