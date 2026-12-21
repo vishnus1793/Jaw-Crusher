@@ -39,6 +39,7 @@ ABB Status Word bits (decoded for /api/vfd/status):
 
 import asyncio
 import logging
+import os
 import time
 from typing import Optional
 
@@ -196,9 +197,45 @@ class VFDController:
     # Sync helpers (run inside asyncio.to_thread)
     # ─────────────────────────────────────────────────────────────────────
 
+    def _resolve_port(self, port, baudrate, parity, stopbits, bytesize, timeout):
+        """USB-RS485 adapters get a different COM/tty name per USB socket. If the configured port is
+        'auto' or not plugged in (or keeps failing), search for the port the drive answers on."""
+        import config
+        if not getattr(config, "VFD_PORT_AUTO", True):
+            return port
+        try:
+            import serial_port_finder as spf
+            now = time.time()
+            failing = getattr(self, "_consecutive_errors", 0) >= 3 and now - getattr(self, "_last_detect", 0.0) > 30
+            if spf.port_exists(port) and not failing:
+                return port
+            if now - getattr(self, "_last_detect", 0.0) < 10:      # do not scan every second
+                return port
+            self._last_detect = now
+            res = spf.find_vfd_port(port, baudrate, parity, stopbits, bytesize,
+                                    config.VFD_SLAVE_ID, min(timeout, 0.8))
+            new = res["port"]
+            if new and new != port:
+                saved = spf.apply_port(new, os.path.join(os.path.dirname(os.path.abspath(config.__file__)), ".env"))
+                log.warning("VFD port changed %s -> %s (%s)%s", port, new, res["reason"],
+                            " - saved to .env" if saved else "")
+                return new
+            if not new:
+                log.error("No USB-RS485 adapter found (configured port: %s)", port)
+        except Exception as e:
+            log.warning("VFD port auto-detect failed: %s", e)
+        return port
+
     def _sync_connect(self, mode, port, baudrate, parity, stopbits,
                       bytesize, tcp_host, tcp_port, timeout):
         try:
+            if mode != "tcp":
+                if self._client is not None:      # release the old handle so the port can be probed/reopened
+                    try:
+                        self._client.close()
+                    except Exception:
+                        pass
+                port = self._resolve_port(port, baudrate, parity, stopbits, bytesize, timeout)
             if mode == "tcp":
                 from pymodbus.client import ModbusTcpClient
                 self._client = ModbusTcpClient(

@@ -76,6 +76,38 @@ def cloud_ready():
     return True, ""
 
 
+def detect_vfd_port():
+    """Find the USB-RS485 adapter before the server starts, so VFD_PORT is right for this run
+    (and saved in .env). Skipped when the VFD is disabled, uses Modbus TCP, or VFD_PORT_AUTO=false."""
+    cfg = {**read_env_file(ROOT / ".env"), **os.environ}
+    if cfg.get("VFD_ENABLED", "false").lower() != "true" or cfg.get("VFD_MODE", "rtu").lower() != "rtu":
+        return
+    if cfg.get("VFD_PORT_AUTO", "true").lower() != "true":
+        return
+    try:
+        sys.path.insert(0, str(ROOT))
+        import serial_port_finder as spf
+        current = cfg.get("VFD_PORT", "auto")
+        if spf.port_exists(current):
+            res = spf.find_vfd_port(current, int(cfg.get("VFD_BAUDRATE", 9600)), cfg.get("VFD_PARITY", "N"),
+                                    int(cfg.get("VFD_STOPBITS", 1)), int(cfg.get("VFD_BYTESIZE", 8)),
+                                    int(cfg.get("VFD_SLAVE_ID", 1)))
+            if res["port"] == current or not res["verified"]:
+                log(f"VFD port: {current} (configured port is present)")
+                return
+        else:
+            res = spf.find_vfd_port(current, int(cfg.get("VFD_BAUDRATE", 9600)), cfg.get("VFD_PARITY", "N"),
+                                    int(cfg.get("VFD_STOPBITS", 1)), int(cfg.get("VFD_BYTESIZE", 8)),
+                                    int(cfg.get("VFD_SLAVE_ID", 1)))
+        if res["port"]:
+            saved = spf.apply_port(res["port"], ROOT / ".env")
+            log(f"VFD port set to {res['port']} ({res['reason']})" + (" - saved to .env" if saved else ""))
+        else:
+            log(f"VFD port: {res['reason']} - the server keeps searching while it runs")
+    except Exception as e:
+        log(f"VFD port search skipped: {e}")
+
+
 def child_env():
     env = os.environ.copy()
     env.pop("__PYVENV_LAUNCHER__", None)   # set by venv pythonw.exe; confuses child Python (torch DLL errors)
@@ -165,6 +197,7 @@ def main():
     log(f"Project root: {ROOT}")
     log(f"Python: {py}")
 
+    detect_vfd_port()
     api.start()
     cloud_checked = False
     ready_logged = False

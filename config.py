@@ -176,7 +176,10 @@ VFD_ENABLED       = os.environ.get("VFD_ENABLED", "false").lower() == "true"
 VFD_MODE          = os.environ.get("VFD_MODE", "rtu")          # "rtu" | "tcp"
 
 # RTU (RS-485) settings — match ABB defaults
-VFD_PORT          = os.environ.get("VFD_PORT", "/dev/ttyUSB0")
+# VFD_PORT=auto (or a port that is not plugged in) -> the USB-RS485 adapter is searched
+# automatically (serial_port_finder.py) and the working port is saved back to .env.
+VFD_PORT          = os.environ.get("VFD_PORT", "auto")
+VFD_PORT_AUTO     = os.environ.get("VFD_PORT_AUTO", "true").lower() == "true"
 VFD_BAUDRATE      = int(os.environ.get("VFD_BAUDRATE", "9600"))
 VFD_PARITY        = os.environ.get("VFD_PARITY", "N")          # N / E / O
 VFD_STOPBITS      = int(os.environ.get("VFD_STOPBITS", "1"))
