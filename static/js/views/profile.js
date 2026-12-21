@@ -16,6 +16,7 @@ import { DataService } from '../services/dataService.js';
 import { requestPin } from '../ui/pinDialog.js';
 import { pinGuard } from '../core/security.js';
 import { adjustImage } from '../ui/imageAdjust.js';
+import { isKiosk } from '../kiosk.js';
 
 let offInstall = null;
 let offEditKeys = null;
@@ -449,6 +450,7 @@ export default {
     const renderInstall = () => {
       const el = $('[data-install-row]', root);
       if (!el) return;
+      if (isKiosk()) { el.innerHTML = ''; return; } // already a kiosk - nothing to install
       const desc = pwa.isStandalone ? 'Installed — running as an app'
         : pwa.installAvailable ? (pwa.isIOS ? 'Add to Home Screen from Safari' : 'Install on this device (Android / Windows)')
           : 'Use Chrome or Edge to install';

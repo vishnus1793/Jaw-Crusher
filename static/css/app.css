@@ -859,3 +859,11 @@ img, video, canvas, svg { max-width: 100%; }
 .adj-zoom input { flex: 1; accent-color: var(--accent-strong, var(--accent)); }
 .adj-row { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; width: 100%; }
 .adj-white { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); }
+
+/* label never wraps letter-by-letter (e.g. "Location" next to a long address) */
+.kv span:first-child { flex: none; white-space: nowrap; }
+.kv strong { min-width: 0; overflow-wrap: anywhere; }
+/* kiosk: no text selection / image dragging / tap highlight outside inputs */
+.kiosk body { -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.kiosk input, .kiosk textarea, .kiosk [contenteditable] { -webkit-user-select: text; user-select: text; }
+.kiosk img, .kiosk a { -webkit-user-drag: none; }

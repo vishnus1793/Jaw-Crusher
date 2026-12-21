@@ -1546,7 +1546,7 @@ async def settings_save(request: Request):
 from fastapi.responses import FileResponse as _FileResponse
 
 REPORTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reports")
-_REPORT_EXT = {".pdf": "application/pdf", ".csv": "text/csv", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+_REPORT_EXT = {".pdf": "application/pdf", ".csv": "text/csv", ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".jpg": "image/jpeg"}
 _MAX_REPORT_BYTES = 60 * 1024 * 1024
 
 
@@ -1555,7 +1555,7 @@ def _safe_report_name(name: str) -> str:
     base, ext = os.path.splitext(name)
     ext = ext.lower()
     if ext not in _REPORT_EXT:
-        raise ValueError("Only .pdf, .csv and .xlsx files are stored")
+        raise ValueError("Only .pdf, .csv, .xlsx and .jpg files are stored")
     base = "".join(c for c in base if c.isalnum() or c in " ._-()")[:120].strip(" .") or "report"
     return base + ext
 
@@ -2011,6 +2011,40 @@ async def email_config_clear():
     return JSONResponse({"ok": True})
 
 
+@app.post("/api/v1/support/message")
+async def support_message(request: Request):
+    """Operator writes to support from the Help page; goes to the Support e-mail saved in Profile."""
+    try:
+        d = await request.json()
+        text = str((d or {}).get("message", "")).strip()[:2000]
+    except Exception:
+        return JSONResponse({"ok": False, "error": "Invalid request"}, status_code=400)
+    if not text:
+        return JSONResponse({"ok": False, "error": "Type your message first"}, status_code=400)
+    cfg = _settings_read() or {}
+    to = str(cfg.get("supportEmail") or "").strip()
+    if not to or "@" not in to or any(c in to for c in "\r\n"):
+        return JSONResponse({"ok": False, "error": "No support e-mail is set in Profile"}, status_code=400)
+    c = _mail_cfg()
+    if not (c["host"] and c["user"] and c["password"]):
+        return JSONResponse({"ok": False, "error": "E-mail sender is not set up on this PC (Analytics > Downloaded files > Email > Set up email)"}, status_code=400)
+    if not (await asyncio.to_thread(_internet_status))["online"]:
+        return JSONResponse({"ok": False, "error": "No internet connection"}, status_code=503)
+    company = _company_name()
+    plant = str(cfg.get("plantName") or "").strip()
+    msg = _EmailMessage()
+    msg["From"] = c["sender"]
+    msg["To"] = to
+    msg["Subject"] = f"Crusher Monitor support - {company}"[:200]
+    msg.set_content(f"{text}\n\n--\n{company}{(' - ' + plant) if plant else ''}\nSent from the Crusher Monitor kiosk")
+    try:
+        await asyncio.to_thread(_smtp_session, c, msg)
+    except Exception as e:
+        log.warning("support message failed: %s", e)
+        return JSONResponse({"ok": False, "error": _mail_error_text(e)}, status_code=502)
+    return JSONResponse({"ok": True})
+
+
 @app.post("/api/v1/files/{name}/email")
 async def files_email(name: str, request: Request):
     """E-mail one saved report as an attachment. Body: {to, subject?, message?}"""
@@ -2021,7 +2055,7 @@ async def files_email(name: str, request: Request):
             return JSONResponse({"ok": False, "error": "Enter a valid e-mail address"}, status_code=400)
         fname = os.path.basename(name)
         path = os.path.join(REPORTS_DIR, fname)
-        if not fname.lower().endswith((".pdf", ".csv", ".xlsx")) or not os.path.isfile(path):
+        if not fname.lower().endswith((".pdf", ".csv", ".xlsx", ".jpg")) or not os.path.isfile(path):
             return JSONResponse({"ok": False, "error": "File not found"}, status_code=404)
         subject = str((data or {}).get("subject") or f"Crusher report - {fname}").replace("\r", " ").replace("\n", " ")[:200]
         body = str((data or {}).get("message") or f"Please find the attached crusher report.\n\n{_company_name()} - Jaw Crusher Monitor")[:5000]

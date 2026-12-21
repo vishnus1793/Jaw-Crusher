@@ -13,7 +13,7 @@
     ],
     "backend_cwd": "C:\\Crusher\\Jaw-Crusher-Monitor",
     "health_url": "http://127.0.0.1:8000/health",
-    "app_url": "http://127.0.0.1:8000/?osk=1&display=1",
+    "app_url": "http://127.0.0.1:8000/?osk=1&display=1&kiosk=1",
     "browser_candidates": [
         "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
         "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",

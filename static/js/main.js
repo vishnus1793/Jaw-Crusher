@@ -4,6 +4,7 @@ import { settings } from './core/settings.js';
 import { auth } from './core/auth.js';
 import { DataService } from './services/dataService.js';
 import { initPWA } from './pwa/install.js';
+import { initKiosk } from './kiosk.js';
 import { notifications } from './pwa/notifications.js';
 import { renderShell, refreshBranding } from './ui/shell.js';
 import { startRouter, stopRouter, rerender } from './router.js';
@@ -156,6 +157,7 @@ settings.subscribe((_, changed) => {
 applyTheme();
 installSettingsAudit();
 initPWA();
+initKiosk();
 // Load the saved settings from the database first (max 2.5 s), then show the first screen.
 Promise.race([settings.hydrate(), new Promise((r) => setTimeout(r, 4000))]).finally(() => {
   if (displayMode()) showDisplay();

@@ -5,11 +5,13 @@ import { esc } from '../core/format.js';
 import { $, modal, toast, confirmDialog } from '../ui/components.js';
 import { requestPin } from '../ui/pinDialog.js';
 import { settings } from '../core/settings.js';
+import { showPdf } from '../ui/pdfView.js';
 
 const TYPE = {
   pdf: { label: 'PDF', tone: 'soft-red' },
   csv: { label: 'CSV', tone: 'soft-green' },
   xlsx: { label: 'Excel', tone: 'soft-green' },
+  jpg: { label: 'Photo', tone: 'soft-blue' },
 };
 
 const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
@@ -31,7 +33,7 @@ const MAIL_CSS = `<style>
 .ml{display:flex;flex-direction:column;gap:14px}.ml [hidden]{display:none!important}
 .ml-file{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:var(--surface-2,rgba(127,127,140,.1));border:1px solid var(--border,rgba(127,127,140,.25))}
 .ml-file .ft{flex:none;width:42px;height:42px;border-radius:11px;display:grid;place-items:center;font-weight:800;font-size:12px;color:#fff;letter-spacing:.04em}
-.ml-file .ft.pdf{background:#e5483e}.ml-file .ft.xlsx,.ml-file .ft.csv{background:#1f9d57}
+.ml-file .ft.pdf{background:#e5483e}.ml-file .ft.xlsx,.ml-file .ft.csv{background:#1f9d57}.ml-file .ft.jpg{background:#2f6fe4}
 .ml-file b{display:block;font-size:14.5px;word-break:break-all}.ml-file span{font-size:12.5px;opacity:.7}
 .ml-net{display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;font-size:14px;font-weight:600}
 .ml-net i{width:10px;height:10px;border-radius:50%;flex:none;background:currentColor}
@@ -63,7 +65,7 @@ function emailDialog(f) {
   modal({
     title: 'Email report',
     body: `${MAIL_CSS}<form data-mailform novalidate class="ml">
-        <div class="ml-file"><span class="ft ${f.type}" style="color:#fff;opacity:1">${f.type === 'xlsx' ? 'XLS' : f.type.toUpperCase()}</span><div><b>${esc(f.name)}</b><span>${fmtSize(f.size)} · attached to the email</span></div></div>
+        <div class="ml-file"><span class="ft ${f.type}" style="color:#fff;opacity:1">${f.type === 'xlsx' ? 'XLS' : f.type === 'jpg' ? 'JPG' : f.type.toUpperCase()}</span><div><b>${esc(f.name)}</b><span>${fmtSize(f.size)} · attached to the email</span></div></div>
         <div class="ml-net chk" data-net><i></i><span data-net-text>Checking internet connection…</span></div>
         <div class="ml-net chk" data-mailnet hidden><i></i><span data-mailnet-text></span></div>
         <div class="ml-set" data-setup hidden>
@@ -195,15 +197,29 @@ function emailDialog(f) {
 
 function preview(f) {
   if (f.type === 'xlsx') { toast('Excel files cannot be previewed here — use Email', 'info'); return; }
+  let viewer = null;
+  const body = f.type === 'pdf'
+    ? '<div data-pdf style="height:62vh;overflow:auto;background:#6b7280;border-radius:10px;padding:6px"></div>'
+    : f.type === 'jpg'
+      ? `<img src="${url(f.name)}" alt="${esc(f.name)}" draggable="false" style="display:block;max-width:100%;max-height:62vh;margin:0 auto;border-radius:10px">`
+      : '<pre data-csv style="margin:0;max-height:62vh;overflow:auto;font:12.5px/1.5 var(--mono, monospace);white-space:pre">Loading…</pre>';
   modal({
     title: f.name,
     size: 'lg',
-    body: f.type === 'pdf'
-      ? `<iframe src="${url(f.name)}" title="${esc(f.name)}" style="width:100%;height:62vh;border:1px solid var(--border);border-radius:10px;background:#fff"></iframe>`
-      : '<pre data-csv style="margin:0;max-height:62vh;overflow:auto;font:12.5px/1.5 var(--mono, monospace);white-space:pre">Loading…</pre>',
-    footer: `<button type="button" class="btn btn-primary" data-mail>${icon('mail', { size: 18 })}Email this file</button>`,
+    body,
+    footer: `${f.type === 'pdf' ? '<button type="button" class="btn btn-ghost" data-zo aria-label="Zoom out">−</button><button type="button" class="btn btn-ghost" data-zi aria-label="Zoom in">+</button>' : ''}<button type="button" class="btn btn-primary" data-mail>${icon('mail', { size: 18 })}Email this file</button>`,
+    onClose: () => viewer?.destroy(),
     async onMount(el) {
       el.querySelector('[data-mail]')?.addEventListener('click', () => emailDialog(f));
+      if (f.type === 'pdf') {
+        const host = el.querySelector('[data-pdf]');
+        try {
+          viewer = await showPdf(host, url(f.name));
+          el.querySelector('[data-zi]')?.addEventListener('click', () => viewer.zoom(0.25));
+          el.querySelector('[data-zo]')?.addEventListener('click', () => viewer.zoom(-0.25));
+        } catch (e) { host.innerHTML = `<p style="padding:18px;color:#fff">Could not show this PDF (${esc(e.message || 'error')}). Use Email to send it.</p>`; }
+        return;
+      }
       if (f.type !== 'csv') return;
       try {
         const txt = await (await fetch(url(f.name))).text();
@@ -233,7 +249,7 @@ export default {
           <div class="card-head"><div class="card-title">${icon('file', { size: 16 })}Saved reports</div><span class="subtle" style="font-size:12px">${files.length} file${files.length === 1 ? '' : 's'}</span></div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
             <input type="search" data-q placeholder="Search file name" value="${esc(q)}" aria-label="Search files" style="flex:1;min-width:180px">
-            <div class="seg" data-filter style="flex:none;white-space:nowrap">${[['all', 'All'], ['pdf', 'PDF'], ['xlsx', 'Excel'], ['csv', 'CSV']].map(([k, l]) => `<button type="button" data-f="${k}" class="${filter === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+            <div class="seg" data-filter style="flex:none;white-space:nowrap">${[['all', 'All'], ['pdf', 'PDF'], ['xlsx', 'Excel'], ['csv', 'CSV'], ['jpg', 'Photos']].map(([k, l]) => `<button type="button" data-f="${k}" class="${filter === k ? 'on' : ''}">${l}</button>`).join('')}</div>
           </div>
           ${shown.length ? `<div class="list">${shown.map((f, i) => `
             <div class="list-row" data-i="${files.indexOf(f)}">

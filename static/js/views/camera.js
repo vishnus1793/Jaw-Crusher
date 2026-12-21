@@ -895,24 +895,15 @@ async function takeSnapshot(root) {
       );
     }
 
-    objectUrl = URL.createObjectURL(blob);
+    // Kept inside the app (PC report folder, see Analytics > Downloaded files) - no browser Save window.
+    const name = `crusher-camera-${new Date().toISOString().replace(/[:.]/g, '-')}.jpg`;
+    const saved = await fetch(`/api/v1/files?name=${encodeURIComponent(name)}`, {
+      method: 'POST', body: blob, headers: { 'Content-Type': 'application/octet-stream' },
+    });
+    if (!saved.ok) throw new Error('Snapshot could not be saved on this PC');
+    document.dispatchEvent(new Event('cm:files'));
 
-    const link = document.createElement('a');
-
-    link.href = objectUrl;
-
-    link.download =
-      `crusher-camera-${new Date()
-        .toISOString()
-        .replace(/[:.]/g, '-')}.jpg`;
-
-    document.body.appendChild(link);
-
-    link.click();
-
-    link.remove();
-
-    toast('Snapshot saved', 'success');
+    toast('Snapshot saved in Downloaded files', 'success');
 
   } catch (error) {
     toast(

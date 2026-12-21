@@ -394,7 +394,13 @@ class Kiosk:
             "--hide-crash-restore-bubble",
             "--disable-pinch",
             "--overscroll-history-navigation=0",
-            "--disable-features=Translate",
+            "--disable-features=Translate,msEdgeShoppingUI,msEdgeSidebarV2,msEdgeRose,msUndersideButton",
+            "--disable-print-preview",
+            "--disable-pdf-extension",
+            "--disable-save-password-bubble",
+            "--disable-extensions",
+            "--disable-component-update",
+            "--no-default-browser-check",
         ]
 
     def _poll(self):
