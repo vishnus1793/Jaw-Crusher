@@ -1309,6 +1309,13 @@ async def pwa_analytics(
         "vfdRuntimeSec" : run if summary.get("runtime_data_available") else None,
         "outputT"       : tonnage_actual,
         "productionEstimated": prod_estimated,
+        "productionBasis": {
+            "method": "estimated" if prod_estimated else ("measured" if tonnage_actual is not None else None),
+            "idealTph": ideal_tph or None,
+            "avgRunningHz": round(avg_running_hz, 1) if avg_running_hz is not None else None,
+            "referenceHz": ref_hz or None,
+            "runSec": run,
+        },
         "goodOutputT"   : (
             summary.get("tonnage_good")
             if summary.get("quality_data_complete") else None

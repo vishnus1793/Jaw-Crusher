@@ -26,10 +26,10 @@ let offEditKeys = null;
    without touching anything locks it again. */
 const EDIT_IDLE_MS = 3 * 60 * 1000;
 
-function row({ ic, tone = 'blue', label, desc = '', value = '', act, href, chevron = true, extra = '', gated = false }) {
+function row({ ic, tone = 'blue', label, desc = '', value = '', act, href, chevron = true, extra = '', gated = false, editOnly = false }) {
   const tag = href ? 'a' : 'button';
   const attrs = href ? `href="${href}"` : `type="button" data-act="${act}"`;
-  return `<${tag} class="list-row${gated ? ' gated' : ''}" ${attrs}>
+  return `<${tag} class="list-row${gated ? ' gated' : ''}${editOnly ? ' edit-only' : ''}" ${attrs}>
     <span class="icon-tile soft-${tone}">${icon(ic, { size: 18 })}</span>
     <span class="grow"><span class="label">${esc(label)}</span>${desc ? `<span class="desc" style="display:block">${desc}</span>` : ''}</span>
     ${value ? `<span class="value">${value}</span>` : ''}${extra}
@@ -368,7 +368,7 @@ export default {
 
           <div class="section-title">Account & Support</div>
           <div class="list">
-            ${row({ ic: 'lock', label: 'Change password', act: 'password' })}
+            ${row({ ic: 'lock', label: 'Change password', act: 'password', editOnly: true })}
             ${row({ ic: 'phone', tone: 'green', label: 'Support contact', desc: `${esc(s.supportPhone)} · ${esc(s.supportEmail)}`, act: 'support', gated: true })}
             ${row({ ic: 'file', tone: 'green', label: 'Downloaded files', desc: 'Reports saved from Analytics', href: '#/downloads' })}
             ${row({ ic: 'help', label: 'Help & Support', desc: 'WhatsApp, call or email', href: '#/help' })}
@@ -395,7 +395,7 @@ export default {
         await logoutWithPin();
       },
     };
-    const GATED = new Set(['profile', 'company', 'freq', 'support']);
+    const GATED = new Set(['profile', 'company', 'freq', 'support', 'password']);
     let editOn = false;
     let idleTimer = null;
     const setEdit = (on, { quiet = false } = {}) => {

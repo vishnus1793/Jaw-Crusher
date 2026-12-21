@@ -87,6 +87,24 @@ function metric(ic, label, value, sub = '') {
   return `<div class="metric"><div class="eyebrow">${icon(ic, { size: 14 })}${label}</div><div class="metric-val">${value}</div>${sub ? `<div class="metric-sub">${sub}</div>` : ''}</div>`;
 }
 
+/** Plain-words basis of Throughput and Average rate, with the real numbers used. */
+function productionBasisHTML(a) {
+  const b = a.productionBasis || {};
+  const hrs = a.runtimeSec ? a.runtimeSec / 3600 : 0;
+  let body;
+  if (a.outputT == null) {
+    body = !(b.idealTph > 0)
+      ? 'No production figure yet. Enter the crusher\'s rated capacity (t/h) in the OEE input on the Dashboard so throughput can be estimated from the feeder drive speed.'
+      : 'No production figure for this period (the crusher did not run, or no drive-speed readings were recorded).';
+  } else if (a.productionEstimated) {
+    const f = (n, d = 1) => (Number.isFinite(n) ? Number(n).toFixed(d).replace(/\.0+$/, '') : '—');
+    body = `<b>Throughput</b> is estimated because no weighbridge/measured tonnage is stored: rated capacity <b>${f(b.idealTph)} t/h</b> × crusher runtime <b>${fmtDuration(a.runtimeSec)}</b> × feeder speed factor <b>${f(b.avgRunningHz)} Hz ÷ ${f(b.referenceHz)} Hz</b> (average running speed ÷ the full-speed reference = Empty Hz in Profile › Feeder frequency; never above 100%).<br><b>Average rate</b> = throughput ${Math.round(a.outputT)} t ÷ ${hrs.toFixed(2)} h runtime = <b>${Number.isFinite(a.avgTph) ? a.avgTph.toFixed(1) : '—'} t/h</b>.`;
+  } else {
+    body = `<b>Throughput</b> is the measured tonnage recorded for this period. <b>Average rate</b> = ${Math.round(a.outputT)} t ÷ ${hrs.toFixed(2)} h crusher runtime = <b>${Number.isFinite(a.avgTph) ? a.avgTph.toFixed(1) : '—'} t/h</b>.`;
+  }
+  return `<p class="form-note" style="margin:12px 2px 0;line-height:1.55"><b>How this is calculated:</b> ${body}</p>`;
+}
+
 function oeeReportValue(value, status) {
   return Number.isFinite(value)
     ? `${fmtOeePercent(value, status)}${status ? ` <small class="form-note">${esc(status)}</small>` : ''}`
@@ -119,6 +137,7 @@ function renderData(root, a) {
         ${metric('truck', 'Throughput', a.outputT == null ? '—' : `${Math.round(a.outputT).toLocaleString('en-IN')}<small>t</small>`, a.productionEstimated && a.outputT != null ? 'Estimated from drive speed' : a.outputT == null ? 'Production data unavailable' : 'Measured production')}
         ${metric('gauge', 'Average rate', Number.isFinite(a.avgTph) ? `${a.avgTph.toFixed(0)}<small>t/h</small>` : '—', Number.isFinite(a.avgTph) ? a.productionEstimated ? 'Estimated from drive speed while running' : 'Measured output while running' : 'Production or runtime data unavailable')}
       </div>
+      ${productionBasisHTML(a)}
     </section>
 
     <div class="two-col">

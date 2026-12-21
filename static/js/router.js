@@ -43,6 +43,7 @@ export function renderRoute() {
     unsub = store.subscribe((st, path) => current.update(st, path));
   }
   window.scrollTo(0, 0);
+  const sc = document.querySelector('.main'); if (sc) sc.scrollTop = 0;
   // Move keyboard / screen-reader focus to the new page content.
   if (moveFocus) el.focus({ preventScroll: true });
   document.title = `${current.head().title || 'Dashboard'} — Crusher Monitor`;

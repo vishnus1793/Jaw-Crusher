@@ -867,3 +867,16 @@ img, video, canvas, svg { max-width: 100%; }
 .kiosk body { -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
 .kiosk input, .kiosk textarea, .kiosk [contenteditable] { -webkit-user-select: text; user-select: text; }
 .kiosk img, .kiosk a { -webkit-user-drag: none; }
+
+/* ── Touch: the page itself must never pan, bounce or zoom ─────────────────────
+   Only the content area scrolls (inside the app). Fixes the whole app "floating" when swiped. */
+html, body { overscroll-behavior: none; }
+html { touch-action: pan-x pan-y; }
+html.kiosk, html.kiosk body { position: fixed; inset: 0; width: 100%; height: 100%; overflow: hidden; }
+.kiosk .app { height: 100dvh; min-height: 0; overflow: hidden; }
+.kiosk .main { height: 100dvh; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: none; -webkit-overflow-scrolling: touch; }
+.kiosk .sidebar { height: 100dvh; }
+.kiosk #login-root { position: fixed; inset: 0; overflow-y: auto; overscroll-behavior: none; }
+.kiosk.osk-open .main, html.kiosk.osk-open .main { padding-bottom: var(--osk-h, 0px); }
+html.kiosk.osk-open body::after { display: none; }
+.kiosk * { overscroll-behavior: contain; }
