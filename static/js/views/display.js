@@ -15,11 +15,12 @@ import { DataService } from '../services/dataService.js';
 import { requestPin } from '../ui/pinDialog.js';
 import { closePowerMenu } from '../ui/powerMenu.js';
 import { toast } from '../ui/components.js';
-import { fmtDuration, toISODate } from '../core/format.js';
+import { fmtDuration, toISODate, esc } from '../core/format.js';
 import { FEEDER_STATES } from '../config.js';
 
 let timers = [];
 let unsub = null;
+let unsubSettings = null;
 let rootEl = null;
 
 const PILE = '<svg viewBox="0 0 64 48" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 44 20 24l8 8 12-18 20 30z"/><path d="M20 24l7 20M40 14l-8 30M28 32l12 12"/></svg>';
@@ -48,6 +49,16 @@ function clockParts(d = new Date()) {
   return { t, dt };
 }
 
+/** Company brand block, taken from the company profile (Profile → Change logo & company details).
+ *  First word of the company name is the headline, the rest the small spaced line. */
+function companyBrandHTML() {
+  const words = String(settings.get('companyName') || '').trim().split(/\s+/).filter(Boolean);
+  const head = words[0] || 'Company';
+  const rest = words.slice(1).join(' ').toUpperCase();
+  const logo = settings.get('companyLogo') || '/assets/kbm-icon.png';
+  return `<img src="${esc(logo)}" alt="" class="dsp-ic dsp-ic-co"><div><b>${esc(head)}</b>${rest ? `<span>${esc(rest)}</span>` : ''}</div>`;
+}
+
 function markup() {
   const dark = document.documentElement.getAttribute('data-theme') !== 'light';
   return `
@@ -57,10 +68,10 @@ function markup() {
       <div class="dsp-brands">
         <div class="dsp-brand"><img src="/assets/nithil-icon.png" alt="" class="dsp-ic"><div><b>Nithil</b><span>INNOVATIONS</span></div></div>
         <i class="dsp-vsep"></i>
-        <div class="dsp-brand"><img src="/assets/kbm-icon.png" alt="" class="dsp-ic"><div><b>Kannan</b><span>BLUE METALS</span></div></div>
+        <div class="dsp-brand" data-company>${companyBrandHTML()}</div>
       </div>
       <div class="dsp-tools">
-        <button type="button" class="dsp-themebtn" data-theme-toggle aria-label="Switch theme"><span data-theme-ic>${dark ? SUN : MOON}</span><span data-theme-label>${dark ? 'Light' : 'Dark'}</span></button>
+        <button type="button" class="dsp-themebtn" data-theme-toggle aria-label="Switch theme"><span class="dsp-themeic" data-theme-ic>${dark ? SUN : MOON}</span><span class="dsp-themelbl" data-theme-label>${dark ? 'Light' : 'Dark'}</span></button>
         <i class="dsp-vsep"></i>
         <div class="dsp-clock"><b data-clock>--:--</b><span data-date></span></div>
         <button type="button" class="dsp-pwr" data-power aria-label="Shutdown / Restart" title="Shutdown / Restart">${icon('power', { size: 30 })}<span>Power</span></button>
@@ -160,6 +171,11 @@ export function renderDisplay(root, { onOpen, onLogin }) {
     setTimeout(syncTheme, 0);
   });
 
+  /* ── company name / logo follow the company profile, also while this screen is open ── */
+  unsubSettings = settings.subscribe((_cur, partial) => {
+    if (partial && ('companyName' in partial || 'companyLogo' in partial)) q('[data-company]').innerHTML = companyBrandHTML();
+  });
+
   /* ── clock ── */
   const tick = () => { const c = clockParts(); q('[data-clock]').textContent = c.t; q('[data-date]').textContent = c.dt; };
   tick();
@@ -248,6 +264,8 @@ export function destroyDisplay() {
   timers = [];
   unsub?.();
   unsub = null;
+  unsubSettings?.();
+  unsubSettings = null;
   document.body.classList.remove('display-open');
   if (rootEl) { rootEl.hidden = true; rootEl.innerHTML = ''; }
   rootEl = null;

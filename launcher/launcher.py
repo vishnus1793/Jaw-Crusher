@@ -148,6 +148,66 @@ def healthy(url):
         return False
 
 
+def _env_value(key):
+    """Read one value from the project .env (no extra packages needed)."""
+    try:
+        for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line.startswith(key + "="):
+                return line.split("=", 1)[1].strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return ""
+
+
+def read_company_settings():
+    """Company name + logo exactly as saved in the app (Profile > Company). Read straight from the
+    app database, so it works before the backend is up. Falls back to the JSON copy."""
+    import sqlite3
+
+    data = {}
+    try:
+        data.update(json.loads((ROOT / "settings_backup.json").read_text(encoding="utf-8")))
+    except Exception:
+        pass
+    db = _env_value("DB_PATH") or str(ROOT / "crusher_data.db")
+    try:
+        if os.path.exists(db):
+            con = sqlite3.connect(f"file:{Path(db).as_posix()}?mode=ro", uri=True, timeout=3)
+            try:
+                for k, v in con.execute("SELECT key, value FROM app_settings WHERE key IN ('companyName','companyLogo')"):
+                    try:
+                        data[k] = json.loads(v)
+                    except Exception:
+                        pass
+            finally:
+                con.close()
+    except Exception as e:
+        log.warning("Could not read company settings from the database: %s", e)
+    return data
+
+
+def load_company_brand():
+    """{'name': str, 'logo': PIL image or None}. logo is None when the operator never uploaded one
+    (then the original splash with the built-in Kannan logo is shown)."""
+    try:
+        cfg = read_company_settings()
+        name = str(cfg.get("companyName") or "").strip()
+        logo = None
+        src = cfg.get("companyLogo")
+        if isinstance(src, str) and src.startswith("data:image") and "," in src:
+            import base64
+            import io
+            from PIL import Image
+
+            logo = Image.open(io.BytesIO(base64.b64decode(src.split(",", 1)[1]))).convert("RGBA")
+        log.info("Company brand from profile: name=%r custom_logo=%s", name, logo is not None)
+        return {"name": name, "logo": logo}
+    except Exception:
+        log.exception("Company brand could not be loaded - using the built-in logo")
+        return {"name": "", "logo": None}
+
+
 def get_health(url):
     """None if nothing answers; otherwise the /health JSON as a dict ({} if it is not JSON)."""
     if not url:
@@ -473,6 +533,7 @@ class Splash:
         r.protocol("WM_DELETE_WINDOW", lambda: None)  # cannot be closed by the operator
         self._imgs = []
         self.mode = "text"
+        self.brand = load_company_brand()
         self._target = 0.0   # where the bar should be (0..1)
         self._shown = 0.0    # where it is now (eased towards the target)
 
@@ -494,6 +555,12 @@ class Splash:
         from PIL import Image, ImageTk  # Pillow is installed in the venv by setup_kiosk.ps1
 
         tk = self.tk
+        # A logo uploaded in Profile > Company replaces the built-in Kannan logo. The Nithil
+        # logo and everything else stay as designed (static).
+        clean = BASE / "assets" / "splash_bg_clean.png"
+        custom = self.brand.get("logo") is not None and clean.exists()
+        if custom:
+            path = clean
         im = Image.open(path).convert("RGB")
         iw, ih = im.size
         scale = min(self.sw / iw, self.sh / ih)
@@ -509,6 +576,12 @@ class Splash:
         self._imgs.append(photo)
         c.create_image(ox, oy, image=photo, anchor="nw")
 
+        if custom:
+            try:
+                self._draw_company(c, ox, oy, scale)
+            except Exception:
+                log.exception("Company logo could not be drawn")
+
         ref = self.IMG_REF
         cx, cy = ox + ref["bar_cx"] * scale, oy + ref["bar_cy"] * scale
         half, bh = ref["bar_w"] * scale / 2, ref["bar_h"] * scale / 2
@@ -518,6 +591,50 @@ class Splash:
         self._cy, self._bh = cy, bh
         self._status_id = c.create_text(cx, oy + ref["status_y"] * scale, text="Starting system...",
                                         fill="#333333", font=("Segoe UI", -max(14, int(26 * scale))))
+
+    def _draw_company(self, c, ox, oy, scale):
+        """Company lockup (uploaded logo + name) in the spot where the built-in logo was."""
+        from tkinter import font as tkfont
+        from PIL import Image, ImageTk
+
+        cx_ref, cy_ref, box_h, max_w = 836, 207, 138, 600
+        logo = self.brand["logo"]
+        words = (self.brand.get("name") or "").split()
+        head, rest = (words[0], " ".join(words[1:])) if words else ("", "")
+
+        lh = max(20, int(box_h * scale))
+        lw = int(logo.width * lh / logo.height)
+        lw_cap = int((300 if logo.width / logo.height > 1.6 else 210) * scale)
+        if lw > lw_cap:
+            lw, lh = lw_cap, int(logo.height * lw_cap / logo.width)
+        photo = ImageTk.PhotoImage(logo.resize((lw, lh), Image.LANCZOS))
+        self._imgs.append(photo)
+
+        gap = int(30 * scale)
+        size = int(66 * scale)
+        fam = "Segoe UI"
+
+        def widths(sz):
+            f1 = tkfont.Font(family=fam, size=-sz, weight="bold")
+            f2 = tkfont.Font(family=fam, size=-max(10, int(sz * 0.42)))
+            sub = "  ".join(" ".join(w) for w in rest.upper().split()) if rest else ""
+            return f1, f2, sub, max(f1.measure(head), f2.measure(sub) if sub else 0)
+
+        f1, f2, sub, tw = widths(size)
+        while head and lw + gap + tw > max_w * scale and size > 20:   # long name: shrink to fit
+            size -= 2
+            f1, f2, sub, tw = widths(size)
+        total = lw + (gap + tw if head else 0)
+        x0 = ox + cx_ref * scale - total / 2
+        cy = oy + cy_ref * scale
+        c.create_image(x0, cy, image=photo, anchor="w")
+        if head:
+            tx = x0 + lw + gap
+            if sub:
+                c.create_text(tx, cy - size * 0.22, text=head, anchor="w", font=f1, fill="#111111")
+                c.create_text(tx + 2, cy + size * 0.62, text=sub, anchor="w", font=f2, fill="#555555")
+            else:
+                c.create_text(tx, cy, text=head, anchor="w", font=f1, fill="#111111")
 
     # ---- text-only fallback layout
     def _build_text_mode(self):
