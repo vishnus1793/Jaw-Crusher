@@ -15,13 +15,20 @@ import { installFlow } from '../ui/shell.js';
 import { DataService } from '../services/dataService.js';
 import { requestPin } from '../ui/pinDialog.js';
 import { pinGuard } from '../core/security.js';
+import { adjustImage } from '../ui/imageAdjust.js';
 
 let offInstall = null;
+let offEditKeys = null;
 
-function row({ ic, tone = 'blue', label, desc = '', value = '', act, href, chevron = true, extra = '' }) {
+/* Edit lock: profile, company, feeder and support details are read-only (and their edit buttons
+   hidden) until Alt + C is pressed on this page. Alt + C again, leaving the page, or 3 minutes
+   without touching anything locks it again. */
+const EDIT_IDLE_MS = 3 * 60 * 1000;
+
+function row({ ic, tone = 'blue', label, desc = '', value = '', act, href, chevron = true, extra = '', gated = false }) {
   const tag = href ? 'a' : 'button';
   const attrs = href ? `href="${href}"` : `type="button" data-act="${act}"`;
-  return `<${tag} class="list-row" ${attrs}>
+  return `<${tag} class="list-row${gated ? ' gated' : ''}" ${attrs}>
     <span class="icon-tile soft-${tone}">${icon(ic, { size: 18 })}</span>
     <span class="grow"><span class="label">${esc(label)}</span>${desc ? `<span class="desc" style="display:block">${desc}</span>` : ''}</span>
     ${value ? `<span class="value">${value}</span>` : ''}${extra}
@@ -31,35 +38,45 @@ function row({ ic, tone = 'blue', label, desc = '', value = '', act, href, chevr
 
 /* ── Editors ── */
 
-function imagePicker({ name, current, preview, maxSize }) {
+function imagePicker({ name, current, preview, maxSize, adjust = false }) {
   return `<div class="upload-row" data-picker="${name}">
     <div class="${name === 'logo' ? 'logo-box' : ''}" data-preview>${preview}</div>
     <div class="btns">
       <label class="btn btn-ghost btn-sm">${icon('image', { size: 16 })}${current ? 'Change' : 'Upload'}
         <input type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" hidden data-file data-max="${maxSize}"></label>
+      ${adjust ? `<button type="button" class="btn btn-ghost btn-sm" data-adjust ${current ? '' : 'hidden'}>${icon('sliders', { size: 16 })}Adjust</button>` : ''}
       <button type="button" class="btn btn-ghost btn-sm" data-remove ${current ? '' : 'hidden'}>Remove</button>
     </div>
   </div>`;
 }
 
-function wirePicker(el, onChange, renderPreview) {
+function wirePicker(el, onChange, renderPreview, { adjust = false, getCurrent } = {}) {
   const input = $('[data-file]', el);
+  const adjBtn = $('[data-adjust]', el);
+  const apply = (url) => {
+    onChange(url);
+    $('[data-preview]', el).innerHTML = renderPreview(url);
+    $('[data-remove]', el).hidden = !url;
+    if (adjBtn) adjBtn.hidden = !url;
+  };
+  const runAdjust = async (src) => {
+    try {
+      const out = await adjustImage(src, { title: 'Adjust profile photo' });
+      return out || src;      // cancelled -> keep the picture as it is
+    } catch (e) { toast(e.message, 'error'); return src; }
+  };
   input.addEventListener('change', async () => {
     try {
-      const url = await readImageFile(input.files[0], Number(input.dataset.max));
-      onChange(url);
-      $('[data-preview]', el).innerHTML = renderPreview(url);
-      $('[data-remove]', el).hidden = false;
+      let url = await readImageFile(input.files[0], Number(input.dataset.max));
+      if (adjust) url = await runAdjust(url);   // position the new photo right after choosing it
+      apply(url);
     } catch (e) {
       toast(e.message, 'error');
     }
     input.value = '';
   });
-  $('[data-remove]', el).addEventListener('click', (e) => {
-    onChange(null);
-    $('[data-preview]', el).innerHTML = renderPreview(null);
-    e.currentTarget.hidden = true;
-  });
+  if (adjBtn) adjBtn.addEventListener('click', async () => { const cur = getCurrent?.(); if (cur) apply(await runAdjust(cur)); });
+  $('[data-remove]', el).addEventListener('click', () => apply(null));
 }
 
 function editProfile() {
@@ -68,13 +85,13 @@ function editProfile() {
   modal({
     title: 'Edit Profile',
     body: `<form novalidate data-form>
-      ${imagePicker({ name: 'photo', current: photo, preview: prev(photo), maxSize: 256 })}
+      ${imagePicker({ name: 'photo', current: photo, preview: prev(photo), maxSize: 640, adjust: true })}
       ${field({ name: 'profileName', label: 'Profile name', value: settings.get('profileName'), attrs: 'maxlength="40" required' })}
       ${field({ name: 'profileRole', label: 'Role', value: settings.get('profileRole'), attrs: 'maxlength="40"', hint: 'Shown on your profile. Roles and permissions will come from the backend later.' })}
     </form>`,
     footer: '<button class="btn btn-ghost" data-cancel>Cancel</button><button class="btn btn-primary" data-save>Save</button>',
     onMount(el, close) {
-      wirePicker($('[data-picker="photo"]', el), (u) => { photo = u; }, prev);
+      wirePicker($('[data-picker="photo"]', el), (u) => { photo = u; }, prev, { adjust: true, getCurrent: () => photo });
       $('[data-cancel]', el).onclick = close;
       $('[data-save]', el).onclick = () => {
         const f = $('[data-form]', el);
@@ -281,7 +298,12 @@ export default {
     const notifState = !notifications.supported ? 'Not supported in this browser'
       : notifications.permission === 'denied' ? 'Blocked in browser settings'
         : s.notifications ? (notifications.pushReady ? 'On' : 'On · push server not connected yet') : 'Off';
+    root.dataset.edit = '0';
     root.innerHTML = `
+      <div class="edit-banner" data-edit-banner hidden>
+        <span class="edit-dot"></span><b>Edit mode is ON</b><span>Details can be changed now. Press Alt + C to lock.</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-edit-lock>Lock</button>
+      </div>
       <div class="profile-cols">
         <div>
           <div class="section-title">My Profile</div>
@@ -293,7 +315,7 @@ export default {
                 <div class="muted" style="font-size:14px">${esc(s.profileRole)}</div>
                 <div class="subtle" style="font-size:12.5px;margin-top:2px">Signed in as ${esc(auth.user?.username || APP.demoUser.username)}</div>
               </div>
-              <button class="icon-btn" data-act="profile" aria-label="Edit profile">${icon('edit', { size: 18 })}</button>
+              <button class="icon-btn edit-only" data-act="profile" aria-label="Edit profile">${icon('edit', { size: 18 })}</button>
             </div>
           </section>
 
@@ -307,15 +329,15 @@ export default {
                 <div class="eyebrow" style="margin-top:6px">Plant / Site</div>
                 <div style="font-weight:600">${esc(s.plantName)}</div>
               </div>
-              <button class="icon-btn" data-act="company" aria-label="Edit company">${icon('edit', { size: 18 })}</button>
+              <button class="icon-btn edit-only" data-act="company" aria-label="Edit company">${icon('edit', { size: 18 })}</button>
             </div>
-            <button class="btn btn-ghost btn-sm btn-block" data-act="company">${icon('image', { size: 16 })}Change logo & company details</button>
+            <button class="btn btn-ghost btn-sm btn-block edit-only" data-act="company">${icon('image', { size: 16 })}Change logo & company details</button>
           </section>
 
           <div class="section-title">Feeder Control</div>
           <div class="list">
-            ${row({ ic: 'sliders', label: 'Feeder frequency settings', desc: `Full ${s.freqFull} · Partial ${s.freqPartial} · Empty ${s.freqEmpty} Hz (Empty: PIN)`, act: 'freq' })}
-            ${row({ ic: 'hand', tone: 'amber', label: 'Manual empty speed range', desc: `${s.manualMin}–${s.manualMax} Hz · only while AI detects EMPTY · PIN protected`, act: 'freq' })}
+            ${row({ ic: 'sliders', label: 'Feeder frequency settings', desc: `Full ${s.freqFull} · Partial ${s.freqPartial} · Empty ${s.freqEmpty} Hz (Empty: PIN)`, act: 'freq', gated: true })}
+            ${row({ ic: 'hand', tone: 'amber', label: 'Manual empty speed range', desc: `${s.manualMin}–${s.manualMax} Hz · only while AI detects EMPTY · PIN protected`, act: 'freq', gated: true })}
           </div>
         </div>
 
@@ -346,7 +368,7 @@ export default {
           <div class="section-title">Account & Support</div>
           <div class="list">
             ${row({ ic: 'lock', label: 'Change password', act: 'password' })}
-            ${row({ ic: 'phone', tone: 'green', label: 'Support contact', desc: `${esc(s.supportPhone)} · ${esc(s.supportEmail)}`, act: 'support' })}
+            ${row({ ic: 'phone', tone: 'green', label: 'Support contact', desc: `${esc(s.supportPhone)} · ${esc(s.supportEmail)}`, act: 'support', gated: true })}
             ${row({ ic: 'file', tone: 'green', label: 'Downloaded files', desc: 'Reports saved from Analytics', href: '#/downloads' })}
             ${row({ ic: 'help', label: 'Help & Support', desc: 'WhatsApp, call or email', href: '#/help' })}
           </div>
@@ -372,9 +394,33 @@ export default {
         await logoutWithPin();
       },
     };
+    const GATED = new Set(['profile', 'company', 'freq', 'support']);
+    let editOn = false;
+    let idleTimer = null;
+    const setEdit = (on, { quiet = false } = {}) => {
+      editOn = on;
+      root.dataset.edit = on ? '1' : '0';
+      $('[data-edit-banner]', root).hidden = !on;
+      root.querySelectorAll('.gated').forEach((el) => { el.disabled = !on; el.tabIndex = on ? 0 : -1; });
+      clearTimeout(idleTimer);
+      if (on) idleTimer = setTimeout(() => setEdit(false), EDIT_IDLE_MS);
+      if (!quiet) toast(on ? 'Edit mode on' : 'Edit mode off — details locked', on ? 'success' : 'info');
+    };
+    const touch = () => { if (editOn) { clearTimeout(idleTimer); idleTimer = setTimeout(() => setEdit(false), EDIT_IDLE_MS); } };
+    const onKey = (e) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyC') { e.preventDefault(); setEdit(!editOn); } else touch();
+    };
+    window.addEventListener('keydown', onKey);
+    root.addEventListener('pointerdown', touch);
+    offEditKeys = () => { window.removeEventListener('keydown', onKey); clearTimeout(idleTimer); };
+    $('[data-edit-lock]', root).addEventListener('click', () => setEdit(false));
+    setEdit(false, { quiet: true });
+
     root.addEventListener('click', (e) => {
       const b = e.target.closest('[data-act]');
-      if (b && actions[b.dataset.act]) actions[b.dataset.act]();
+      if (!b || !actions[b.dataset.act]) return;
+      if (GATED.has(b.dataset.act) && !editOn) return;   // locked: nothing to edit
+      actions[b.dataset.act]();
     });
 
     $('[data-theme-seg]', root).addEventListener('click', (e) => {
@@ -418,5 +464,5 @@ export default {
     }
   },
 
-  destroy() { offInstall?.(); },
+  destroy() { offInstall?.(); offEditKeys?.(); offEditKeys = null; },
 };

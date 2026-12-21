@@ -1086,6 +1086,11 @@ export default {
 
           <div class="cam-view" data-view>
 
+            <button type="button" class="cam-fs-back" data-act="fsback" aria-label="Back from full screen">
+              ${icon('back', { size: 24 })}
+              <span>Back</span>
+            </button>
+
             <video
               data-stream-video
               autoplay
@@ -1357,6 +1362,35 @@ export default {
           background: rgba(71, 85, 105, .9);
         }
 
+        .cam-fs-back {
+          display: none;
+          position: absolute;
+          top: 16px;
+          left: 16px;
+          z-index: 30;
+          align-items: center;
+          gap: 8px;
+          min-height: 54px;
+          padding: 0 20px 0 14px;
+          border: 1px solid rgba(255, 255, 255, .35);
+          border-radius: 999px;
+          background: rgba(15, 23, 42, .78);
+          color: #fff;
+          font: inherit;
+          font-size: 17px;
+          font-weight: 700;
+          cursor: pointer;
+          -webkit-backdrop-filter: blur(6px);
+          backdrop-filter: blur(6px);
+        }
+
+        .cam-view:fullscreen .cam-fs-back,
+        .cam-view:-webkit-full-screen .cam-fs-back {
+          display: inline-flex;
+        }
+
+        .cam-fs-back:active { transform: scale(.97); }
+
         .cam-view:fullscreen {
           width: 100vw;
           height: 100vh;
@@ -1392,6 +1426,10 @@ export default {
 
         if (action === 'restart') {
           restartCamera(root);
+        }
+
+        if (action === 'fsback') {
+          if (document.fullscreenElement) document.exitFullscreen?.();
         }
 
         if (action === 'fullscreen') {

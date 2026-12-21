@@ -836,3 +836,26 @@ img, video, canvas, svg { max-width: 100%; }
 @supports (padding: max(0px)) {
   .view { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
 }
+
+/* ── Profile edit lock (Alt + C) ── */
+[data-edit="0"] .edit-only { display: none !important; }
+[data-edit="0"] .gated { pointer-events: none; cursor: default; }
+[data-edit="0"] .gated:hover { background: none; }
+[data-edit="0"] .gated > .ic:last-child { display: none; }
+.edit-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; padding: 10px 14px; border-radius: 12px;
+  border: 1px solid var(--accent); background: var(--accent-soft); color: var(--text); font-size: 13.5px; }
+.edit-banner[hidden] { display: none; }
+.edit-banner span:not(.edit-dot) { color: var(--text-2); flex: 1; min-width: 160px; }
+.edit-dot { width: 9px; height: 9px; border-radius: 50%; background: #1fb157; box-shadow: 0 0 0 4px rgba(31, 177, 87, .2); }
+
+/* ── Image adjuster ── */
+.adj { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 6px 0 2px; }
+.adj-stage { position: relative; border-radius: 16px; overflow: hidden; background: repeating-conic-gradient(#d9dce3 0 25%, #f4f5f8 0 50%) 0 0 / 18px 18px; touch-action: none; }
+.adj-stage canvas { display: block; cursor: grab; width: 100%; height: 100%; }
+.adj-stage canvas:active { cursor: grabbing; }
+.adj-ring { position: absolute; inset: 0; pointer-events: none; border-radius: 50%; box-shadow: 0 0 0 999px rgba(10, 12, 20, .45), inset 0 0 0 2px rgba(255, 255, 255, .9); }
+.adj-hint { margin: 0; font-size: 12.5px; color: var(--text-3); }
+.adj-zoom { display: flex; align-items: center; gap: 12px; width: 100%; font-size: 13px; color: var(--text-2); }
+.adj-zoom input { flex: 1; accent-color: var(--accent-strong, var(--accent)); }
+.adj-row { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; width: 100%; }
+.adj-white { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-2); }

@@ -9,6 +9,7 @@ Called by GET /api/reports/pdf, /api/reports/csv, /api/reports/excel
 import io
 import logging
 from datetime import datetime
+from xml.sax.saxutils import escape as xml_escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
@@ -20,6 +21,56 @@ from reportlab.platypus import (
 )
 
 log = logging.getLogger(__name__)
+
+
+# ── Company profile (Profile > Company in the app) ───────────────────────
+# main.py registers a function that returns the saved settings, so every report carries the
+# company name, plant/site and logo the operator entered. Defaults are used until one is set.
+_profile_provider = None
+_DEFAULT_COMPANY = "Kannan Blue Metals"
+_DEFAULT_PLANT = "Chennimalai, Erode"
+
+
+def _logo_flowable(raw, max_h, max_w):
+    """reportlab Image of the company logo, scaled to fit without stretching; None if unusable."""
+    if not raw:
+        return None
+    try:
+        from reportlab.lib.utils import ImageReader
+        from reportlab.platypus import Image as RLImage
+        w, h = ImageReader(io.BytesIO(raw)).getSize()
+        k = min(max_h / h, max_w / w)
+        return RLImage(io.BytesIO(raw), width=w * k, height=h * k)
+    except Exception:
+        log.exception("company logo could not be placed in the PDF")
+        return None
+
+
+def set_profile_provider(fn):
+    global _profile_provider
+    _profile_provider = fn
+
+
+def company_profile() -> dict:
+    """{'name', 'plant', 'logo': PNG/JPEG bytes or None} from the saved profile."""
+    cfg = {}
+    try:
+        cfg = (_profile_provider() if _profile_provider else {}) or {}
+    except Exception:
+        log.exception("company profile could not be read - using defaults")
+    name = str(cfg.get("companyName") or "").strip() or _DEFAULT_COMPANY
+    plant = str(cfg.get("plantName") or "").strip() or _DEFAULT_PLANT
+    logo = None
+    src = cfg.get("companyLogo")
+    if isinstance(src, str) and src.startswith("data:image") and "," in src:
+        try:
+            import base64
+            raw = base64.b64decode(src.split(",", 1)[1])
+            if raw[:8] == b"\x89PNG\r\n\x1a\n" or raw[:3] == b"\xff\xd8\xff":   # PNG / JPEG only
+                logo = raw
+        except Exception:
+            logo = None
+    return {"name": name, "plant": plant, "logo": logo}
 
 
 # ── Time helpers ─────────────────────────────────────────────────────────
@@ -272,24 +323,38 @@ def build_period_pdf(summary: dict, period_label: str,
     generated  = datetime.now().strftime("%d %b %Y  %H:%M")
     date_range = _fmt_date_range(from_date, to_date)
 
+    prof = company_profile()
     doc = SimpleDocTemplate(
         buf, pagesize=A4,
         leftMargin=18*mm, rightMargin=18*mm,
         topMargin=18*mm, bottomMargin=16*mm,
-        title="Crusher Monitor Report — Kannan Blue Metals",
+        title=f"Crusher Monitor Report — {prof['name']}",
         author="Crusher Monitor",
     )
     S     = _styles()
     story = []
 
     # ── Header ───────────────────────────────────────────────
-    story.append(Paragraph("Kannan Blue Metals", S["title"]))
-    story.append(Spacer(1, 6))
-    story.append(Paragraph(
-        f"Jaw Crusher Monitor — {period_label}  ·  {date_range}  ·  "
-        f"Chennimalai, Erode  ·  Generated {generated}",
-        S["subtitle"],
-    ))
+    head_text = [
+        Paragraph(xml_escape(prof["name"]), S["title"]),
+        Spacer(1, 6),
+        Paragraph(
+            f"Jaw Crusher Monitor — {xml_escape(period_label)}  ·  {date_range}  ·  "
+            f"{xml_escape(prof['plant'])}  ·  Generated {generated}",
+            S["subtitle"],
+        ),
+    ]
+    logo_img = _logo_flowable(prof["logo"], 16*mm, 40*mm)
+    if logo_img is not None:
+        head = Table([[logo_img, head_text]], colWidths=[logo_img.drawWidth + 4*mm, doc.width - logo_img.drawWidth - 4*mm])
+        head.setStyle(TableStyle([
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+            ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+        ]))
+        story.append(head)
+    else:
+        story.extend(head_text)
     story.append(Spacer(1, 14))
 
     div = Table([[""]], colWidths=[doc.width], rowHeights=[1.5])
@@ -396,7 +461,7 @@ def build_period_pdf(summary: dict, period_label: str,
     story.append(fdiv)
     story.append(Spacer(1, 10))
     story.append(Paragraph(
-        f"Crusher Monitor  ·  Kannan Blue Metals, Chennimalai, Erode  ·  "
+        f"Crusher Monitor  ·  {xml_escape(prof['name'])}, {xml_escape(prof['plant'])}  ·  "
         f"Report generated {generated}",
         S["small"],
     ))
@@ -414,7 +479,9 @@ def build_period_csv(summary: dict, period_label: str,
     date_range = _fmt_date_range(from_date, to_date)
     m          = _build_metrics(summary)
 
-    buf.write("# Kannan Blue Metals — Crusher Monitor Report\n")
+    _p = company_profile()
+    buf.write(f"# {_p['name']} — Crusher Monitor Report\n")
+    buf.write(f"# Plant / Site: {_p['plant']}\n")
     buf.write(f"# Period: {period_label}  ({date_range})\n")
     buf.write(f"# Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
     buf.write("#\n")
@@ -491,13 +558,14 @@ def build_period_excel(summary: dict, period_label: str,
 
     # ── Title block (no border) ───────────────────────────────
     ws.merge_cells("A1:B1")
-    c = ws.cell(row=1, column=1, value="Kannan Blue Metals — Crusher Monitor")
+    prof = company_profile()
+    c = ws.cell(row=1, column=1, value=f"{prof['name']} — Crusher Monitor")
     c.font      = Font(name="Calibri", bold=True, size=14, color="1A2B5E")
     c.alignment = left
 
     ws.merge_cells("A2:B2")
     c = ws.cell(row=2, column=1,
-                value=f"{period_label}  ·  {date_range}  ·  Chennimalai, Erode")
+                value=f"{period_label}  ·  {date_range}  ·  {prof['plant']}")
     c.font      = Font(name="Calibri", size=9, color="8892B0")
     c.alignment = left
 
@@ -612,7 +680,7 @@ def build_shift_csv(shift_rows: list, live_state: dict | None = None) -> str:
         buf.write(f"Tonnage (tonnes),{live_state.get('tonnage_actual', 0)}\n")
         buf.write("\n")
     else:
-        buf.write("# Kannan Blue Metals — Crusher Monitor Report\n")
+        buf.write(f"# {company_profile()['name']} — Crusher Monitor Report\n")
         buf.write(f"# Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
         buf.write("\n")
 

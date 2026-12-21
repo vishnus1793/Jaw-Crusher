@@ -6,6 +6,7 @@ Crusher Monitor — Kannan Blue Metals
 import json
 import logging
 import subprocess
+import threading
 import logging.handlers
 import asyncio
 import math
@@ -49,6 +50,7 @@ from reports import (
     build_shift_pdf, build_shift_csv,
     build_period_pdf, build_period_csv, build_period_excel,
 )
+import reports as _reports_module
 from vfd_controller import vfd_controller
 
 # ── Logging ──────────────────────────────────────────────────
@@ -892,6 +894,17 @@ async def reset_shift():
 
 
 _POWER_DELAY_S = 8
+_power_timer = None
+
+
+def _power_cancel_pending() -> bool:
+    """Stop a waiting restart / power-off. True if one was waiting."""
+    global _power_timer
+    t, _power_timer = _power_timer, None
+    if t is not None and t.is_alive():
+        t.cancel()
+        return True
+    return False
 
 
 def _is_local_request(request: Request) -> bool:
@@ -923,15 +936,24 @@ async def system_power(request: Request):
         details=f"{label} requested from the dashboard", verified=True,
     )
     log.warning("%s requested from the dashboard - starting in %s s", label, _POWER_DELAY_S)
-    try:
-        subprocess.Popen(
-            ["shutdown", "/s" if action == "shutdown" else "/r", "/f", "/t", str(_POWER_DELAY_S),
-             "/c", f"Crusher Monitor: {label.lower()}"],
-            creationflags=0x08000000,
-        )
-    except Exception as e:
-        log.exception("shutdown command failed")
-        return JSONResponse({"ok": False, "error": f"Could not run shutdown: {e}"}, status_code=500)
+    # The countdown (with Cancel) is shown by the app itself. Windows' own countdown
+    # ("You're about to be signed out") is NOT used, so no Windows pop-up appears: we wait here
+    # and then run the command with no delay.
+    _power_cancel_pending()
+    flag = "/s" if action == "shutdown" else "/r"
+
+    def _run_power():
+        global _power_timer
+        _power_timer = None
+        try:
+            subprocess.Popen(["shutdown", flag, "/f", "/t", "0"], creationflags=0x08000000)
+        except Exception:
+            log.exception("shutdown command failed")
+
+    global _power_timer
+    _power_timer = threading.Timer(_POWER_DELAY_S, _run_power)
+    _power_timer.daemon = True
+    _power_timer.start()
     return JSONResponse({"ok": True, "action": action, "delay_seconds": _POWER_DELAY_S})
 
 
@@ -942,6 +964,10 @@ async def system_power_cancel(request: Request):
         return JSONResponse({"ok": False, "error": "Power control works only on the kiosk PC itself"}, status_code=403)
     if os.name != "nt":
         return JSONResponse({"ok": False, "error": "Windows only"}, status_code=501)
+    if _power_cancel_pending():
+        log.warning("Power request cancelled")
+        return JSONResponse({"ok": True, "error": ""})
+    # nothing of ours pending - also drop a Windows countdown started by someone else
     r = subprocess.run(["shutdown", "/a"], capture_output=True, creationflags=0x08000000)
     log.warning("Power request cancelled (exit %s)", r.returncode)
     return JSONResponse({"ok": r.returncode == 0, "error": "" if r.returncode == 0 else "Nothing to cancel"})
@@ -1438,6 +1464,13 @@ def _settings_conn():
     return con
 
 
+def _company_name() -> str:
+    try:
+        return str((_settings_read() or {}).get("companyName") or "").strip() or "Kannan Blue Metals"
+    except Exception:
+        return "Kannan Blue Metals"
+
+
 def _settings_read() -> dict:
     data = _settings_mirror_read()
     try:
@@ -1449,6 +1482,10 @@ def _settings_read() -> dict:
     except Exception:
         log.exception("settings db read failed (using JSON copy)")
     return data
+
+
+# Reports (PDF / CSV / Excel) use the company name, plant and logo saved in Profile > Company.
+_reports_module.set_profile_provider(_settings_read)
 
 
 def _settings_write(partial: dict) -> dict:
@@ -1813,16 +1850,39 @@ import mimetypes as _mimetypes
 from email.message import EmailMessage as _EmailMessage
 
 
+_MAIL_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mail_config.json")
+_mail_lock = threading.Lock()
+
+
+def _mail_cfg() -> dict:
+    """Mail settings: saved in-app (mail_config.json) first, then SMTP_* in .env."""
+    saved = {}
+    try:
+        with open(_MAIL_JSON, encoding="utf-8") as f:
+            saved = json.load(f) or {}
+    except (OSError, ValueError):
+        pass
+    def pick(key, env, default=""):
+        return str(saved.get(key) or os.environ.get(env, "") or default).strip()
+    host = pick("host", "SMTP_HOST")
+    user = pick("user", "SMTP_USER")
+    pwd = str(saved.get("password") or os.environ.get("SMTP_PASSWORD", ""))
+    if "gmail" in host.lower() or "gmail" in user.lower() or "googlemail" in host.lower():
+        pwd = pwd.replace(" ", "")          # Google shows app passwords in groups of 4
+    try:
+        port = int(pick("port", "SMTP_PORT", "587") or 587)
+    except ValueError:
+        port = 587
+    return {"host": host, "port": port, "user": user, "password": pwd,
+            "sender": pick("sender", "SMTP_FROM") or user}
+
+
 def _send_report_mail(path: str, fname: str, to: str, subject: str, body: str) -> None:
-    host = os.environ.get("SMTP_HOST", "").strip()
-    user = os.environ.get("SMTP_USER", "").strip()
-    pwd = os.environ.get("SMTP_PASSWORD", "")
-    if not host or not user or not pwd:
-        raise RuntimeError("E-mail is not set up. Add SMTP_HOST, SMTP_USER and SMTP_PASSWORD to the .env file, then restart.")
-    port = int(os.environ.get("SMTP_PORT", "587") or 587)
-    sender = os.environ.get("SMTP_FROM", "").strip() or user
+    c = _mail_cfg()
+    if not c["host"] or not c["user"] or not c["password"]:
+        raise RuntimeError("E-mail is not set up yet. Open Email report > Set up email.")
     msg = _EmailMessage()
-    msg["From"] = sender
+    msg["From"] = c["sender"]
     msg["To"] = to
     msg["Subject"] = subject
     msg.set_content(body)
@@ -1830,47 +1890,125 @@ def _send_report_mail(path: str, fname: str, to: str, subject: str, body: str) -
     maintype, _, subtype = ctype.partition("/")
     with open(path, "rb") as f:
         msg.add_attachment(f.read(), maintype=maintype, subtype=subtype or "octet-stream", filename=fname)
+    _smtp_session(c, msg)
+
+
+def _smtp_session(c: dict, msg=None) -> None:
+    """Connect + log in (and send msg if given). Raises on failure."""
     ctx = _ssl.create_default_context()
-    if port == 465:
-        with _smtplib.SMTP_SSL(host, port, context=ctx, timeout=30) as s:
-            s.login(user, pwd)
-            s.send_message(msg)
+    if c["port"] == 465:
+        with _smtplib.SMTP_SSL(c["host"], c["port"], context=ctx, timeout=30) as s:
+            s.login(c["user"], c["password"])
+            if msg is not None:
+                s.send_message(msg)
     else:
-        with _smtplib.SMTP(host, port, timeout=30) as s:
+        with _smtplib.SMTP(c["host"], c["port"], timeout=30) as s:
             s.ehlo()
             s.starttls(context=ctx)
             s.ehlo()
-            s.login(user, pwd)
-            s.send_message(msg)
+            s.login(c["user"], c["password"])
+            if msg is not None:
+                s.send_message(msg)
+
+
+def _mail_error_text(e: Exception) -> str:
+    if isinstance(e, _smtplib.SMTPAuthenticationError):
+        return "The mail server refused the user name / password. For Gmail use an App Password (Google Account > Security > 2-Step Verification > App passwords), not the normal password."
+    if isinstance(e, (OSError, _smtplib.SMTPConnectError)):
+        return f"Cannot reach the mail server ({e})."
+    return str(e)
+
+
+def _tcp_ok(host: str, port: int, t: float = 3.0) -> bool:
+    import socket
+    try:
+        socket.create_connection((host, port), timeout=t).close()
+        return True
+    except OSError:
+        return False
 
 
 def _internet_status() -> dict:
-    import socket
-    host = os.environ.get("SMTP_HOST", "").strip()
-    port = int(os.environ.get("SMTP_PORT", "587") or 587)
-    configured = bool(host and os.environ.get("SMTP_USER", "").strip() and os.environ.get("SMTP_PASSWORD", ""))
-    smtp_ok = online = False
-    if host:
-        try:
-            socket.create_connection((host, port), timeout=3).close()
-            smtp_ok = online = True
-        except OSError:
-            pass
+    """Online = any well-known host answers (several tried, in case one is blocked)."""
+    c = _mail_cfg()
+    configured = bool(c["host"] and c["user"] and c["password"])
+    smtp_ok = _tcp_ok(c["host"], c["port"]) if c["host"] else False
+    online = smtp_ok
     if not online:
-        for h, p in (("1.1.1.1", 443), ("8.8.8.8", 53)):
-            try:
-                socket.create_connection((h, p), timeout=3).close()
+        for h, p in (("1.1.1.1", 443), ("8.8.8.8", 53), ("8.8.4.4", 443), ("208.67.222.222", 443),
+                     ("www.google.com", 443), ("www.microsoft.com", 443)):
+            if _tcp_ok(h, p, 2.5):
                 online = True
                 break
-            except OSError:
-                continue
-    return {"ok": True, "online": online, "smtp": smtp_ok, "configured": configured, "host": host}
+    return {"ok": True, "online": online, "smtp": smtp_ok, "configured": configured,
+            "host": c["host"], "user": c["user"], "port": c["port"]}
 
 
 @app.get("/api/v1/internet")
 async def internet_status():
     """Is the PC online, and can it reach the mail server?"""
     return JSONResponse(await asyncio.to_thread(_internet_status))
+
+
+@app.get("/api/v1/email/config")
+async def email_config_get():
+    c = _mail_cfg()
+    return JSONResponse({"ok": True, "host": c["host"], "port": c["port"], "user": c["user"],
+                         "sender": c["sender"] if c["sender"] != c["user"] else "", "hasPassword": bool(c["password"])})
+
+
+@app.post("/api/v1/email/config")
+async def email_config_set(request: Request):
+    """Save the sending mailbox from the app and test the login. Body: {host, port, user, password?, sender?}"""
+    try:
+        d = await request.json()
+        if not isinstance(d, dict):
+            raise ValueError
+    except Exception:
+        return JSONResponse({"ok": False, "error": "Invalid request"}, status_code=400)
+    cur = _mail_cfg()
+    host = str(d.get("host") or "").strip()
+    user = str(d.get("user") or "").strip()
+    pwd = str(d.get("password") or "") or cur["password"]
+    sender = str(d.get("sender") or "").strip()
+    try:
+        port = int(d.get("port") or 587)
+    except (TypeError, ValueError):
+        return JSONResponse({"ok": False, "error": "Port must be a number (587 or 465)"}, status_code=400)
+    if not host or not user or not pwd:
+        return JSONResponse({"ok": False, "error": "Enter the mail server, e-mail address and password"}, status_code=400)
+    if any(ch in (host + user + sender) for ch in "\r\n"):
+        return JSONResponse({"ok": False, "error": "Invalid characters"}, status_code=400)
+    cfg = {"host": host, "port": port, "user": user, "password": pwd, "sender": sender}
+    test = dict(_mail_cfg(), **{k: v for k, v in cfg.items() if k != "sender"})
+    if "gmail" in (host + user).lower():
+        test["password"] = pwd.replace(" ", "")
+    try:
+        await asyncio.to_thread(_smtp_session, test)
+    except Exception as e:
+        log.warning("mail setup test failed: %s", e)
+        return JSONResponse({"ok": False, "error": _mail_error_text(e)}, status_code=400)
+    with _mail_lock:
+        tmp = _MAIL_JSON + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(cfg, f)
+        os.replace(tmp, _MAIL_JSON)
+        try:
+            os.chmod(_MAIL_JSON, 0o600)
+        except OSError:
+            pass
+    log.info("E-mail sender saved from the app: %s via %s:%s", user, host, port)
+    return JSONResponse({"ok": True})
+
+
+@app.delete("/api/v1/email/config")
+async def email_config_clear():
+    with _mail_lock:
+        try:
+            os.remove(_MAIL_JSON)
+        except FileNotFoundError:
+            pass
+    return JSONResponse({"ok": True})
 
 
 @app.post("/api/v1/files/{name}/email")
@@ -1886,13 +2024,19 @@ async def files_email(name: str, request: Request):
         if not fname.lower().endswith((".pdf", ".csv", ".xlsx")) or not os.path.isfile(path):
             return JSONResponse({"ok": False, "error": "File not found"}, status_code=404)
         subject = str((data or {}).get("subject") or f"Crusher report - {fname}").replace("\r", " ").replace("\n", " ")[:200]
-        body = str((data or {}).get("message") or "Please find the attached crusher report.\n\nKannan Blue Metals - Jaw Crusher Monitor")[:5000]
+        body = str((data or {}).get("message") or f"Please find the attached crusher report.\n\n{_company_name()} - Jaw Crusher Monitor")[:5000]
         net = await asyncio.to_thread(_internet_status)
         if not net["online"]:
             return JSONResponse({"ok": False, "error": "No internet connection. Connect the PC to the internet and try again."}, status_code=503)
         if net["configured"] and not net["smtp"]:
             return JSONResponse({"ok": False, "error": f"Internet is on but the mail server ({net['host']}) cannot be reached."}, status_code=503)
-        await asyncio.to_thread(_send_report_mail, path, fname, to, subject, body)
+        try:
+            await asyncio.to_thread(_send_report_mail, path, fname, to, subject, body)
+        except RuntimeError:
+            raise
+        except Exception as e:
+            log.warning("report e-mail failed: %s", e)
+            return JSONResponse({"ok": False, "error": _mail_error_text(e)}, status_code=502)
         log.info("Report %s e-mailed to %s", fname, to)
         return JSONResponse({"ok": True})
     except RuntimeError as e:

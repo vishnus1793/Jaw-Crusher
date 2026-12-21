@@ -255,11 +255,23 @@ function reveal(el) {
 let repeatT = null, repeatI = null;
 function stopRepeat() { clearTimeout(repeatT); clearInterval(repeatI); repeatT = repeatI = null; }
 
+/* Touch screens send a "ghost" mouse/click at the finger position AFTER pointerdown. When Done / Hide
+   removes the keyboard on pointerdown, that ghost click lands on whatever is underneath (often the
+   dialog backdrop or Cancel) and closes the PIN dialog before it is verified. Swallow it. */
+let ghostUntil = 0;
+for (const t of ['mousedown', 'mouseup', 'click', 'touchend']) {
+  document.addEventListener(t, (e) => {
+    if (Date.now() > ghostUntil || e.target.closest?.('.osk, .osk-fab')) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+  }, true);
+}
+
 function onKeyDown(e) {
   const b = e.target.closest('.osk-key');
   if (!b) return;
   e.preventDefault();
   const key = b.dataset.k;
+  if (key === 'enter' || key === 'hide') ghostUntil = Date.now() + 700;
   press(key);
   if (key === 'backspace' || key === 'left' || key === 'right') {
     stopRepeat();

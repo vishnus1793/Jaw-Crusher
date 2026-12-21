@@ -303,10 +303,16 @@ export async function exportPDF(r) {
   const logo = r.logo || await imageToDataURL('/assets/logo-mark.png');
   if (logo) {
     try {
+      // keep the logo's own proportions (a wide logo must not be squeezed into a square)
+      const dim = await imageSize(logo);
+      const box = 16;
+      const k = dim ? Math.min(box / dim.w, box / dim.h) : 1;
+      const lw = dim ? dim.w * k : box;
+      const lh = dim ? dim.h * k : box;
       doc.setFillColor(255, 255, 255);
-      doc.roundedRect(M, 6, 18, 18, 2, 2, 'F');
-      doc.addImage(logo, 'PNG', M + 1, 7, 16, 16);
-      tx = M + 23;
+      doc.roundedRect(M, 6, lw + 2, 18, 2, 2, 'F');
+      doc.addImage(logo, 'PNG', M + 1, 7 + (box - lh) / 2 + 0.5, lw, lh);
+      tx = M + lw + 7;
     } catch { /* ignore bad logo */ }
   }
   doc.setTextColor(255, 255, 255);
@@ -376,6 +382,15 @@ export async function exportPDF(r) {
     doc.text(`Page ${i} of ${pages}`, W - M, H - 7, { align: 'right' });
   }
   return download(doc.output('blob'), `${r.fileBase}.pdf`);
+}
+
+function imageSize(src) {
+  return new Promise((res) => {
+    const im = new Image();
+    im.onload = () => res({ w: im.naturalWidth || 1, h: im.naturalHeight || 1 });
+    im.onerror = () => res(null);
+    im.src = src;
+  });
 }
 
 async function imageToDataURL(src) {

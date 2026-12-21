@@ -28,7 +28,7 @@ async function api(path, opts) {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAIL_CSS = `<style>
-.ml{display:flex;flex-direction:column;gap:14px}
+.ml{display:flex;flex-direction:column;gap:14px}.ml [hidden]{display:none!important}
 .ml-file{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:14px;background:var(--surface-2,rgba(127,127,140,.1));border:1px solid var(--border,rgba(127,127,140,.25))}
 .ml-file .ft{flex:none;width:42px;height:42px;border-radius:11px;display:grid;place-items:center;font-weight:800;font-size:12px;color:#fff;letter-spacing:.04em}
 .ml-file .ft.pdf{background:#e5483e}.ml-file .ft.xlsx,.ml-file .ft.csv{background:#1f9d57}
@@ -44,25 +44,50 @@ const MAIL_CSS = `<style>
 .ml-in:focus-within{border-color:var(--primary,#ff9a1f);box-shadow:0 0 0 3px rgba(255,154,31,.18)}
 .ml-in svg{flex:none;opacity:.6}.ml-in input{flex:1;min-width:0;border:0;outline:0;background:transparent;color:inherit;font:inherit;font-size:16px;padding:12px 0}
 .ml-chips{display:flex;gap:8px;flex-wrap:wrap}.ml-chips button{border:1px solid var(--border,rgba(127,127,140,.35));background:transparent;color:inherit;border-radius:99px;padding:7px 14px;font:inherit;font-size:13px;cursor:pointer}
+.ml-chips{align-items:center}.ml-chips .ml-chip{display:inline-flex;align-items:center;border:1px solid var(--border,rgba(127,127,140,.35));border-radius:99px;overflow:hidden}
+.ml-chips .ml-chip button{border:0;border-radius:0;padding:7px 10px 7px 14px}.ml-chips .ml-chip button.x{padding:7px 12px 7px 6px;opacity:.6;font-size:15px;line-height:1}
+.ml-chips .ml-clear{border-color:transparent;color:#e5483e;text-decoration:underline;padding:7px 8px}
+.ml-set{display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:14px;border:1px dashed var(--border,rgba(127,127,140,.45))}
+.ml-set select{min-height:46px;border-radius:12px;border:1.5px solid var(--border,rgba(127,127,140,.35));background:var(--surface,transparent);color:inherit;font:inherit;font-size:15px;padding:0 10px}
+.ml-set small{opacity:.7;font-weight:400;line-height:1.4}.ml-row2{display:flex;gap:8px}.ml-row2>*{flex:1;min-width:0}
 .ml-err{min-height:18px;font-size:13px;color:#e5483e;font-weight:600}
 .ml-done{display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px 0;text-align:center}
 .ml-done .ck{width:64px;height:64px;border-radius:50%;background:rgba(31,157,87,.15);color:#1f9d57;display:grid;place-items:center}
 </style>`;
 const getRecent = () => { try { return JSON.parse(localStorage.getItem('cm.mailRecent') || '[]'); } catch { return []; } };
+const setRecent = (l) => { try { localStorage.setItem('cm.mailRecent', JSON.stringify(l)); } catch { /* ignore */ } };
 const addRecent = (a) => { try { localStorage.setItem('cm.mailRecent', JSON.stringify([a, ...getRecent().filter((x) => x !== a)].slice(0, 4))); } catch { /* ignore */ } };
 
 /** Ask for the recipient and e-mail the saved report as an attachment (checks the internet first). */
 function emailDialog(f) {
-  const recent = [...new Set([settings.get('mailTo'), ...getRecent()].filter(Boolean))].slice(0, 4);
   modal({
     title: 'Email report',
     body: `${MAIL_CSS}<form data-mailform novalidate class="ml">
         <div class="ml-file"><span class="ft ${f.type}" style="color:#fff;opacity:1">${f.type === 'xlsx' ? 'XLS' : f.type.toUpperCase()}</span><div><b>${esc(f.name)}</b><span>${fmtSize(f.size)} · attached to the email</span></div></div>
         <div class="ml-net chk" data-net><i></i><span data-net-text>Checking internet connection…</span></div>
+        <div class="ml-net chk" data-mailnet hidden><i></i><span data-mailnet-text></span></div>
+        <div class="ml-set" data-setup hidden>
+          <label>Mail provider
+            <select name="prov"><option value="gmail">Gmail</option><option value="outlook">Outlook / Hotmail / Office 365</option><option value="zoho">Zoho Mail</option><option value="other">Other (enter server)</option></select>
+          </label>
+          <label>Sender e-mail address
+            <span class="ml-in"><input type="email" name="suser" autocomplete="off" placeholder="company@gmail.com"></span>
+          </label>
+          <label>Password <span style="font-weight:400;opacity:.65" data-pwhint>(Gmail: App Password)</span>
+            <span class="ml-in"><input type="password" name="spass" autocomplete="new-password" placeholder="16-letter app password"></span>
+          </label>
+          <div class="ml-row2" data-server hidden>
+            <label>Mail server<span class="ml-in"><input type="text" name="shost" autocomplete="off" placeholder="smtp.example.com"></span></label>
+            <label>Port<span class="ml-in"><input type="text" name="sport" inputmode="numeric" value="587"></span></label>
+          </div>
+          <small data-gmailhelp>Gmail needs an App Password: Google Account → Security → 2-Step Verification → App passwords. Spaces are fine.</small>
+          <div class="ml-err" data-seterr role="alert"></div>
+          <div style="display:flex;gap:8px"><button type="button" class="btn btn-ghost" data-setcancel>Cancel</button><button type="button" class="btn btn-primary" data-setsave style="flex:1">Save &amp; test</button></div>
+        </div>
         <label>Send to
           <span class="ml-in">${icon('mail', { size: 18 })}<input type="email" name="to" inputmode="email" autocomplete="off" placeholder="name@example.com" value="${esc(settings.get('mailTo') || '')}"></span>
         </label>
-        ${recent.length ? `<div class="ml-chips" data-chips>${recent.map((r) => `<button type="button" data-r="${esc(r)}">${esc(r)}</button>`).join('')}</div>` : ''}
+        <div class="ml-chips" data-chips></div>
         <label>Message <span style="font-weight:400;opacity:.65">(optional)</span>
           <span class="ml-in"><input type="text" name="message" autocomplete="off" placeholder="Please find the attached crusher report."></span>
         </label>
@@ -76,28 +101,75 @@ function emailDialog(f) {
       const net = el.querySelector('[data-net]');
       const netText = el.querySelector('[data-net-text]');
       let online = false;
+      const mailnet = el.querySelector('[data-mailnet]');
+      const mailText = el.querySelector('[data-mailnet-text]');
+      const setup = el.querySelector('[data-setup]');
+      const setErr = el.querySelector('[data-seterr]');
       const setNet = (cls, text, retry) => {
         net.className = `ml-net ${cls}`;
         netText.textContent = text;
         net.querySelector('button')?.remove();
         if (retry) { const r = document.createElement('button'); r.type = 'button'; r.textContent = 'Check again'; r.addEventListener('click', check); net.appendChild(r); }
       };
+      const setMail = (cls, text, label, fn) => {
+        mailnet.hidden = false; mailnet.className = `ml-net ${cls}`; mailText.textContent = text;
+        mailnet.querySelector('button')?.remove();
+        if (label) { const r = document.createElement('button'); r.type = 'button'; r.textContent = label; r.addEventListener('click', fn); mailnet.appendChild(r); }
+      };
+      const openSetup = () => { setup.hidden = false; setErr.textContent = ''; form.suser.focus(); };
       const check = async () => {
         setNet('chk', 'Checking internet connection…');
-        btn.disabled = true; online = false;
+        mailnet.hidden = true; btn.disabled = true; online = false;
         try {
           const d = await api('/api/v1/internet');
-          if (!d.online) setNet('off', 'No internet connection — connect the PC and try again', true);
-          else if (!d.configured) setNet('off', 'Internet is on, but email is not set up on this PC (.env)', true);
-          else if (!d.smtp) setNet('off', `Internet is on, but the mail server (${d.host}) is not reachable`, true);
-          else { online = true; setNet('on', 'Internet connected — ready to send'); btn.disabled = false; }
+          if (!d.online) { setNet('off', 'No internet connection — connect the PC and try again', true); return; }
+          setNet('on', 'Internet connected');
+          if (!d.configured) { setMail('off', 'Email sender is not set up on this PC', 'Set up email', openSetup); return; }
+          if (!d.smtp) { setMail('off', `Cannot reach the mail server (${d.host}) — check the server name / port`, 'Change', openSetup); return; }
+          online = true; btn.disabled = false;
+          setMail('on', `Ready — sending from ${d.user}`, 'Change', openSetup);
         } catch (e) {
           if (/404/.test(e.message)) setNet('off', 'Backend is outdated (no internet-check route). Copy the new main.py and restart the PC.', true);
           else setNet('off', 'Cannot reach the crusher backend — restart the PC if this continues', true);
         }
       };
+      const PROV = { gmail: ['smtp.gmail.com', 587], outlook: ['smtp-mail.outlook.com', 587], zoho: ['smtp.zoho.in', 587] };
+      const onProv = () => {
+        const o = form.prov.value === 'other';
+        el.querySelector('[data-server]').hidden = !o;
+        el.querySelector('[data-gmailhelp]').hidden = form.prov.value !== 'gmail';
+        el.querySelector('[data-pwhint]').textContent = form.prov.value === 'gmail' ? '(Gmail: App Password)' : '';
+      };
+      form.prov.addEventListener('change', onProv); onProv();
+      el.querySelector('[data-setcancel]').addEventListener('click', () => { setup.hidden = true; });
+      el.querySelector('[data-setsave]').addEventListener('click', async (ev) => {
+        const b = ev.currentTarget; const user = form.suser.value.trim(); const pw = form.spass.value;
+        let host; let port;
+        if (form.prov.value === 'other') { host = form.shost.value.trim(); port = parseInt(form.sport.value, 10) || 587; } else [host, port] = PROV[form.prov.value];
+        if (!EMAIL_RE.test(user)) { setErr.textContent = 'Enter the sender e-mail address'; return; }
+        if (!pw) { setErr.textContent = 'Enter the password'; return; }
+        if (!host) { setErr.textContent = 'Enter the mail server'; return; }
+        setErr.textContent = ''; b.disabled = true; b.textContent = 'Testing login…';
+        try {
+          await api('/api/v1/email/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ host, port, user, password: pw }) });
+          form.spass.value = ''; setup.hidden = true; toast('Email sender saved', 'success'); check();
+        } catch (e) { setErr.textContent = e.message; } finally { b.disabled = false; b.textContent = 'Save & test'; }
+      });
       check();
-      el.querySelector('[data-chips]')?.addEventListener('click', (e) => { const c = e.target.closest('[data-r]'); if (c) { form.to.value = c.dataset.r; err.textContent = ''; } });
+      const chips = el.querySelector('[data-chips]');
+      const drawChips = () => {
+        const list = [...new Set([settings.get('mailTo'), ...getRecent()].filter(Boolean))].slice(0, 4);
+        chips.hidden = !list.length;
+        chips.innerHTML = list.map((r) => `<span class="ml-chip"><button type="button" data-r="${esc(r)}">${esc(r)}</button><button type="button" class="x" data-del="${esc(r)}" aria-label="Remove ${esc(r)}">✕</button></span>`).join('')
+          + (list.length ? '<button type="button" class="ml-clear" data-clear>Clear history</button>' : '');
+      };
+      drawChips();
+      chips.addEventListener('click', (e) => {
+        const c = e.target.closest('[data-r]'); const d = e.target.closest('[data-del]');
+        if (c) { form.to.value = c.dataset.r; err.textContent = ''; return; }
+        if (d) { const a = d.dataset.del; setRecent(getRecent().filter((x) => x !== a)); if (settings.get('mailTo') === a) settings.update({ mailTo: '' }); drawChips(); return; }
+        if (e.target.closest('[data-clear]')) { setRecent([]); settings.update({ mailTo: '' }); form.to.value = ''; drawChips(); toast('E-mail history cleared', 'success'); }
+      });
       el.querySelector('[data-close]')?.addEventListener('click', () => close?.());
       const send = async () => {
         const to = form.to.value.trim();
