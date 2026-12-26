@@ -1,0 +1,16 @@
+# Optional auto-start at login (graphical session):
+#   mkdir -p ~/.config/systemd/user && cp jaw-crusher.service ~/.config/systemd/user/
+#   (edit WorkingDirectory/ExecStart if the folder is not ~/Projects/Jaw-Crusher)
+#   systemctl --user daemon-reload && systemctl --user enable --now jaw-crusher
+[Unit]
+Description=Jaw Crusher Monitor
+After=graphical-session.target
+
+[Service]
+WorkingDirectory=%h/Projects/Jaw-Crusher
+ExecStart=%h/Projects/Jaw-Crusher/run_linux.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

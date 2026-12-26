@@ -51,6 +51,7 @@ from reports import (
     build_period_pdf, build_period_csv, build_period_excel,
 )
 import reports as _reports_module
+import s3_sync
 from vfd_controller import vfd_controller
 
 # ── Logging ──────────────────────────────────────────────────
@@ -223,12 +224,15 @@ async def lifespan(app: FastAPI):
         log.exception("Camera could not start during application startup")
 
     # Start background tasks
+    s3_sync.set_settings_provider(_settings_read)
+    s3_sync.start()          # AWS S3 uploader (only when S3_BUCKET is set in .env)
     task_db  = asyncio.create_task(_db_background_task())
     task_vfd = asyncio.create_task(_vfd_background_task())
 
     yield
 
     log.info("Shutting down...")
+    s3_sync.stop()
     task_db.cancel()
     task_vfd.cancel()
     # Wait for tasks to finish their current cycle before touching VFD/DB
@@ -926,8 +930,6 @@ async def system_power(request: Request):
     action = body.get("action") if isinstance(body, dict) else None
     if action not in ("shutdown", "restart"):
         return JSONResponse({"ok": False, "error": "action must be 'shutdown' or 'restart'"}, status_code=400)
-    if os.name != "nt":
-        return JSONResponse({"ok": False, "error": "Power control is implemented for Windows only"}, status_code=501)
     label = "Power off" if action == "shutdown" else "Restart"
     await save_audit_record(
         username="kiosk", role="Operator",
@@ -946,7 +948,10 @@ async def system_power(request: Request):
         global _power_timer
         _power_timer = None
         try:
-            subprocess.Popen(["shutdown", flag, "/f", "/t", "0"], creationflags=0x08000000)
+            if os.name == "nt":
+                subprocess.Popen(["shutdown", flag, "/f", "/t", "0"], creationflags=0x08000000)
+            else:
+                _linux_power(action)
         except Exception:
             log.exception("shutdown command failed")
 
@@ -957,16 +962,34 @@ async def system_power(request: Request):
     return JSONResponse({"ok": True, "action": action, "delay_seconds": _POWER_DELAY_S})
 
 
+def _linux_power(action: str):
+    """Linux: power off / reboot. Tries the logged-in user's rights first (systemctl via polkit),
+    then passwordless sudo, then plain shutdown/reboot. Windows code path is unchanged."""
+    sysd = "poweroff" if action == "shutdown" else "reboot"
+    flag = "-h" if action == "shutdown" else "-r"
+    tries = [["systemctl", sysd], ["sudo", "-n", "systemctl", sysd],
+             ["shutdown", flag, "now"], ["sudo", "-n", "shutdown", flag, "now"]]
+    for cmd in tries:
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=20)
+            if r.returncode == 0:
+                return
+            log.warning("%s -> exit %s %s", " ".join(cmd), r.returncode, r.stderr.decode(errors="ignore").strip()[:200])
+        except FileNotFoundError:
+            continue
+    log.error("Linux power command failed. Allow it: sudo visudo -> '%s ALL=(ALL) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/systemctl reboot'", os.environ.get("USER", "user"))
+
+
 @app.post("/api/system/power/cancel")
 async def system_power_cancel(request: Request):
     """Cancel a pending restart / power off (during the countdown)."""
     if not _is_local_request(request):
         return JSONResponse({"ok": False, "error": "Power control works only on the kiosk PC itself"}, status_code=403)
-    if os.name != "nt":
-        return JSONResponse({"ok": False, "error": "Windows only"}, status_code=501)
     if _power_cancel_pending():
         log.warning("Power request cancelled")
         return JSONResponse({"ok": True, "error": ""})
+    if os.name != "nt":
+        return JSONResponse({"ok": False, "error": "Nothing to cancel"})
     # nothing of ours pending - also drop a Windows countdown started by someone else
     r = subprocess.run(["shutdown", "/a"], capture_output=True, creationflags=0x08000000)
     log.warning("Power request cancelled (exit %s)", r.returncode)
@@ -1499,6 +1522,7 @@ def _settings_write(partial: dict) -> dict:
     merged = _settings_mirror_read()
     merged.update(partial)
     _settings_mirror(merged)          # always keep the JSON copy current
+    s3_sync.kick()                    # logo / profile changes go to S3 soon
     try:
         return _settings_write_db(partial, merged)
     except Exception:
@@ -1582,12 +1606,31 @@ async def files_save(request: Request, name: str = ""):
             fname = f"{b}_{datetime.now().strftime('%H%M%S')}{e}"
             path = os.path.join(REPORTS_DIR, fname)
         await asyncio.to_thread(lambda: open(path, "wb").write(data))
+        s3_sync.kick()                    # new report -> S3 reports/
         return JSONResponse({"ok": True, "name": fname})
     except ValueError as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
     except Exception as e:
         log.exception("report save failed")
         return JSONResponse({"ok": False, "error": str(e)}, status_code=500)
+
+
+@app.get("/api/v1/cloud-storage")
+async def cloud_storage_status():
+    """AWS S3 upload status for the Profile page (no keys are ever returned)."""
+    return JSONResponse({"ok": True, **await asyncio.to_thread(s3_sync.status)})
+
+
+@app.post("/api/v1/cloud-storage/sync")
+async def cloud_storage_sync():
+    """'Sync now' - runs one upload round and reports the result."""
+    out = await asyncio.to_thread(s3_sync.sync_once)     # always refreshes the local storage/ folders
+    st = await asyncio.to_thread(s3_sync.status)
+    if st.get("localError"):
+        return JSONResponse({"ok": False, "error": st["localError"], **st}, status_code=500)
+    if s3_sync.enabled() and st["lastError"]:
+        return JSONResponse({"ok": False, "error": st["lastError"], **st}, status_code=502)
+    return JSONResponse({"ok": True, "uploaded": out, **st})
 
 
 @app.get("/api/v1/files")

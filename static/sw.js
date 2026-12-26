@@ -1,6 +1,6 @@
 /* Crusher Monitor service worker — offline app shell + push-ready handlers. */
 
-const VERSION = 'cm-v1.2.35';
+const VERSION = 'cm-v1.2.38';
 const SHELL = [
   '/',
   '/index.html',

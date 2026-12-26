@@ -252,6 +252,52 @@ function editSupport() {
   });
 }
 
+const FOLDER_INFO = {
+  logos: 'Company logo', profiles: 'Admin photo + profile details', reports: 'PDF / Excel / CSV reports + snapshots',
+  documents: 'Monthly audit-log CSV', archives: 'Old data (30+ days), per table per day', backups: 'Daily copy of the database',
+};
+
+/** AWS S3 cloud storage: what is uploaded, last result, and Sync now. */
+async function cloudStorage() {
+  const get = async () => { const r = await fetch('/api/v1/cloud-storage'); return r.json(); };
+  let st;
+  try { st = await get(); } catch { toast('Cannot reach the PC backend', 'error'); return; }
+  const when = (iso) => (iso ? new Date(iso).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+  const body = (x) => `
+    <div class="stack-y">
+      <div class="kv"><span>Status</span><strong style="color:${!x.enabled ? 'inherit' : x.lastError ? '#e5483e' : '#1f9d57'}">${!x.enabled ? 'Not set up' : x.lastError ? 'Error — will retry' : x.lastOk ? 'Connected' : 'Waiting for first upload'}</strong></div>
+      ${x.enabled ? `<div class="kv"><span>Bucket</span><strong>${esc(x.bucket)}${x.prefix ? ` / ${esc(x.prefix)}` : ''} · ${esc(x.region)}</strong></div>
+      <div class="kv"><span>Last upload</span><strong>${when(x.lastOk)}</strong></div>
+      <div class="kv"><span>Reports waiting</span><strong>${x.pendingReports}</strong></div>
+      <div class="kv"><span>Last backup</span><strong>${esc(x.lastBackupDay || '—')}</strong></div>` : '<p class="subtle">Add <b>S3_BUCKET</b> and the AWS keys to the <b>.env</b> file on this PC, then restart. Nothing leaves this PC until then.</p>'}
+      <div class="section-title" style="margin:6px 0 0">Saved on this PC</div>
+      <div class="kv"><span>Folder</span><strong style="word-break:break-all;text-align:right">${esc(x.localDir || '')}</strong></div>
+      ${x.localError ? `<p style="color:#e5483e;font-weight:600;word-break:break-word">${esc(x.localError)}</p>` : ''}
+      ${x.lastError ? `<p style="color:#e5483e;font-weight:600;word-break:break-word">${esc(x.lastError)}</p>` : ''}
+      <div class="section-title" style="margin:6px 0 0">Folders (same names on this PC and in S3)</div>
+      <div>${x.folders.map((f) => `<div class="kv"><span>${esc(f)}/ <small class="subtle">(${(x.localCounts || {})[f] || 0} files)</small></span><strong style="font-weight:500;text-align:right">${esc(FOLDER_INFO[f] || '')}</strong></div>`).join('')}</div>
+    </div>`;
+  modal({
+    title: 'Storage & cloud (AWS S3)', size: 'md', body: body(st),
+    footer: `<button type="button" class="btn btn-ghost" data-close>Close</button><button type="button" class="btn btn-primary" data-sync>Sync now</button>`,
+    onMount(el, close) {
+      el.querySelector('[data-close]').onclick = close;
+      const b = el.querySelector('[data-sync]');
+      if (!b) return;
+      b.onclick = async () => {
+        b.disabled = true; b.textContent = 'Uploading…';
+        try {
+          const r = await fetch('/api/v1/cloud-storage/sync', { method: 'POST' });
+          const d = await r.json().catch(() => ({}));
+          toast(r.ok && d.ok ? (st.enabled ? 'Saved and uploaded to AWS S3' : 'Saved in the storage folder') : (d.error || 'Upload failed'), r.ok && d.ok ? 'success' : 'error');
+          st = await get();
+          el.querySelector('.modal-body').innerHTML = body(st);
+        } catch { toast('Upload failed', 'error'); } finally { b.disabled = false; b.textContent = 'Sync now'; }
+      };
+    },
+  });
+}
+
 function changePassword() {
   const pw = (name, label, ac) => `
     <label class="field"><span class="field-label">${label}</span>
@@ -360,7 +406,8 @@ export default {
             <div class="list-row">
               <span class="icon-tile soft-amber">${icon('zap', { size: 18 })}</span>
               <span class="grow"><span class="label">Alert sounds</span><span class="desc" style="display:block">Steel-bell notification and fault alarm</span></span>
-              <button type="button" class="btn btn-ghost btn-sm" data-sound-test style="margin-right:10px">Test</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-sound-test style="margin-right:8px">Test</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-sound-mute aria-pressed="${sound.enabled ? 'false' : 'true'}" style="margin-right:10px;min-width:78px"></button>
               <label class="switch"><input type="checkbox" data-sound ${sound.enabled ? 'checked' : ''} aria-label="Alert sounds"><span></span></label>
             </div>
             <div data-install-row></div>
@@ -370,6 +417,7 @@ export default {
           <div class="list">
             ${row({ ic: 'lock', label: 'Change password', act: 'password', editOnly: true })}
             ${row({ ic: 'phone', tone: 'green', label: 'Support contact', desc: `${esc(s.supportPhone)} · ${esc(s.supportEmail)}`, act: 'support', gated: true })}
+            ${row({ ic: 'wifi', tone: 'blue', label: 'Storage & cloud (AWS S3)', desc: 'logos · profiles · reports · documents · archives · backups', act: 'cloud' })}
             ${row({ ic: 'file', tone: 'green', label: 'Downloaded files', desc: 'Reports saved from Analytics', href: '#/downloads' })}
             ${row({ ic: 'help', label: 'Help & Support', desc: 'WhatsApp, call or email', href: '#/help' })}
           </div>
@@ -390,6 +438,7 @@ export default {
       support: editSupport,
       password: changePassword,
       install: installFlow,
+      cloud: cloudStorage,
       logout: async () => {
         const { logoutWithPin } = await import('../ui/powerMenu.js');
         await logoutWithPin();
@@ -431,8 +480,24 @@ export default {
       root.querySelectorAll('[data-t]').forEach((x) => x.classList.toggle('on', x === b));
     });
 
-    $('[data-sound]', root).addEventListener('change', (e) => { sound.enabled = e.target.checked; if (e.target.checked) sound.play('notify', { force: true }); });
-    $('[data-sound-test]', root).addEventListener('click', () => sound.play('notify', { force: true }));
+    const muteBtn = $('[data-sound-mute]', root);
+    const soundSw = $('[data-sound]', root);
+    const paintMute = () => {
+      const muted = !sound.enabled;
+      muteBtn.textContent = muted ? 'Unmute' : 'Mute';
+      muteBtn.setAttribute('aria-pressed', String(muted));
+      muteBtn.style.color = muted ? '#e5483e' : '';
+      muteBtn.style.borderColor = muted ? '#e5483e' : '';
+      soundSw.checked = !muted;
+    };
+    const setSound = (on) => { sound.enabled = on; if (!on) sound.stop(); paintMute(); if (on) sound.play('notify', { force: true }); };
+    paintMute();
+    soundSw.addEventListener('change', (e) => setSound(e.target.checked));
+    muteBtn.addEventListener('click', () => setSound(!sound.enabled));
+    $('[data-sound-test]', root).addEventListener('click', () => {
+      if (!sound.enabled) { toast('Sound is muted — tap Unmute to hear it', 'info'); return; }
+      sound.play('notify', { force: true });
+    });
 
     $('[data-notif]', root).addEventListener('change', async (e) => {
       const stateEl = $('[data-notif-state]', root);

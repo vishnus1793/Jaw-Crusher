@@ -1,0 +1,32 @@
+{
+    "kiosk_user": "",
+    "welcome_line": "Welcome Kannan Blue Metals",
+    "subtitle": "Jaw Crusher AI Monitoring System",
+    "powered_line": "Software powered by Nithil Innovation",
+    "splash_image": "assets/splash_bg.png",
+    "logo_company": "assets/kbm_logo.png",
+    "logo_vendor": "assets/nithil_logo.png",
+    "mode": "web",
+    "backend_cmd": [
+        "{ROOT}/venv/bin/python",
+        "start.py"
+    ],
+    "backend_cwd": "{ROOT}",
+    "health_url": "http://127.0.0.1:8000/health",
+    "app_url": "http://127.0.0.1:8000/?osk=1&display=1&kiosk=1",
+    "browser_candidates": [
+        "/usr/bin/chromium",
+        "/usr/bin/chromium-browser",
+        "/usr/bin/google-chrome",
+        "/usr/bin/microsoft-edge"
+    ],
+    "min_splash_seconds": 6,
+    "slow_start_seconds": 90,
+    "restart_delay_seconds": 5,
+    "lock_port": 47123,
+    "start_anyway_after_seconds": 120,
+    "app_window_title": "Crusher Monitor",
+    "camera_wait_seconds": 15,
+    "window_timeout_seconds": 40,
+    "max_splash_seconds": 150
+}

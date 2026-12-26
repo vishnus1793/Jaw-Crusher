@@ -20,6 +20,7 @@ import logging
 import logging.handlers
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -48,8 +49,12 @@ TEMP_MINUTES = _arg_float("--minutes=", 10.0)  # auto-stop for --temp
 IS_WIN = os.name == "nt"
 NO_WINDOW = 0x08000000 if IS_WIN else 0  # CREATE_NO_WINDOW
 
-with open(BASE / "config.json", encoding="utf-8") as f:
-    CFG = json.load(f)
+_cfg_file = BASE / "config.json"
+if not IS_WIN and (BASE / "config.linux.json").exists():
+    _cfg_file = BASE / "config.linux.json"      # Linux uses its own paths / browser list
+with open(_cfg_file, encoding="utf-8") as f:
+    _raw = f.read().replace("{ROOT}", str(BASE.parent).replace("\\", "/"))
+    CFG = json.loads(_raw)
 
 def _pick_log_dir():
     """First writable folder wins, so logging never crashes the launcher for a limited user."""
@@ -259,6 +264,10 @@ def kill_kiosk_browser():
     """Close every Edge/Chrome that uses the kiosk profile (the first process may hand over to
     another one and exit, so killing only our own pid is not enough)."""
     if not IS_WIN:
+        try:
+            subprocess.run(["pkill", "-f", "browser_profile"], capture_output=True, timeout=10)
+        except Exception:
+            pass
         return
     ps = ("Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'msedge.exe' -or $_.Name -eq 'chrome.exe') "
           "-and $_.CommandLine -like '*browser_profile*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
@@ -294,7 +303,7 @@ class Proc:
                 stdout=out,
                 stderr=out,
                 stdin=subprocess.DEVNULL,
-                creationflags=NO_WINDOW,
+                **({"creationflags": NO_WINDOW} if IS_WIN else {"start_new_session": True}),
             )
             log.info("%s started (pid %s)", self.name, self.p.pid)
         except Exception:
@@ -317,7 +326,10 @@ class Proc:
                 except Exception:
                     log.exception("taskkill failed for %s", self.name)
             else:
-                self.p.terminate()
+                try:
+                    os.killpg(os.getpgid(pid), signal.SIGTERM)   # backend + its children
+                except Exception:
+                    self.p.terminate()
             try:
                 self.p.wait(5)
             except Exception:
@@ -352,7 +364,12 @@ def find_browser():
     for c in CFG.get("browser_candidates", []):
         if os.path.exists(c):
             return c
-    return shutil.which("msedge") or shutil.which("chrome")
+    for n in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
+              "microsoft-edge", "microsoft-edge-stable", "msedge", "chrome"):
+        w = shutil.which(n)
+        if w:
+            return w
+    return None
 
 
 # --------------------------------------------------------------------------- kiosk logic
@@ -401,6 +418,7 @@ class Kiosk:
             "--disable-extensions",
             "--disable-component-update",
             "--no-default-browser-check",
+            "--autoplay-policy=no-user-gesture-required",
         ]
 
     def _poll(self):

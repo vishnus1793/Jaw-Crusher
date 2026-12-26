@@ -126,3 +126,7 @@ pnpm-debug.log*
 .cache/
 *.tmp
 *.temp
+
+# local copies of logos/profiles/reports/documents/archives/backups
+storage/
+local_storage_state.json
